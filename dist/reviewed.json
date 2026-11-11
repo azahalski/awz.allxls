@@ -22,12 +22,6 @@
           "action": "fix",
           "confidence": "medium",
           "rationale": "Severity left unchanged after review; no stronger Bitrix/BUS-specific downgrade condition was identified from the journal text alone."
-        },
-        "partner_disposition": {
-          "status": "accepted_risk",
-          "note": "",
-          "author": "Andrew Zahalski",
-          "updated_at": "2026-11-10T11:27:27+00:00"
         }
       },
       {
@@ -49,12 +43,6 @@
           "action": "add-sessid-and-owner-checks",
           "confidence": "medium",
           "rationale": "Kept as medium because the finding describes state change without check_bitrix_sessid; raise only if cross-user deletion or higher-impact state change is confirmed."
-        },
-        "partner_disposition": {
-          "status": "accepted_risk",
-          "note": "",
-          "author": "Andrew Zahalski",
-          "updated_at": "2026-11-10T11:27:27+00:00"
         }
       },
       {
@@ -76,12 +64,6 @@
           "action": "add-sessid-and-owner-checks",
           "confidence": "medium",
           "rationale": "Kept as medium because the finding describes state change without check_bitrix_sessid; raise only if cross-user deletion or higher-impact state change is confirmed."
-        },
-        "partner_disposition": {
-          "status": "accepted_risk",
-          "note": "",
-          "author": "Andrew Zahalski",
-          "updated_at": "2026-11-10T11:27:27+00:00"
         }
       },
       {
@@ -103,12 +85,6 @@
           "action": "add-sessid-and-owner-checks",
           "confidence": "medium",
           "rationale": "Kept as medium because the finding describes state change without check_bitrix_sessid; raise only if cross-user deletion or higher-impact state change is confirmed."
-        },
-        "partner_disposition": {
-          "status": "accepted_risk",
-          "note": "",
-          "author": "Andrew Zahalski",
-          "updated_at": "2026-11-10T11:27:27+00:00"
         }
       },
       {
@@ -130,12 +106,6 @@
           "action": "fix",
           "confidence": "medium",
           "rationale": "Severity left unchanged after review; no stronger Bitrix/BUS-specific downgrade condition was identified from the journal text alone."
-        },
-        "partner_disposition": {
-          "status": "accepted_risk",
-          "note": "",
-          "author": "Andrew Zahalski",
-          "updated_at": "2026-11-10T11:27:27+00:00"
         }
       },
       {
@@ -157,12 +127,6 @@
           "action": "fix",
           "confidence": "medium",
           "rationale": "Severity left unchanged after review; no stronger Bitrix/BUS-specific downgrade condition was identified from the journal text alone."
-        },
-        "partner_disposition": {
-          "status": "accepted_risk",
-          "note": "",
-          "author": "Andrew Zahalski",
-          "updated_at": "2026-11-10T11:27:27+00:00"
         }
       },
       {
@@ -184,12 +148,6 @@
           "action": "fix",
           "confidence": "medium",
           "rationale": "Severity left unchanged after review; no stronger Bitrix/BUS-specific downgrade condition was identified from the journal text alone."
-        },
-        "partner_disposition": {
-          "status": "accepted_risk",
-          "note": "",
-          "author": "Andrew Zahalski",
-          "updated_at": "2026-11-10T11:27:27+00:00"
         }
       },
       {
@@ -211,12 +169,6 @@
           "action": "allowlist-local-redirects",
           "confidence": "medium",
           "rationale": "Kept as medium because request-controlled backurl redirect can support phishing after login; restrict to relative/local URLs."
-        },
-        "partner_disposition": {
-          "status": "accepted_risk",
-          "note": "",
-          "author": "Andrew Zahalski",
-          "updated_at": "2026-11-10T11:27:27+00:00"
         }
       }
     ],
@@ -249,7 +201,7 @@
       "install/admin/awz_allxls_profiles_list.php"
     ],
     "reviewSummary": {
-      "reviewedAt": "2026-11-10",
+      "reviewedAt": "2026-11-11",
       "method": "BUS-aware triage: preserve original finding fields except severity, add reviewed node with old severity and rationale.",
       "totals": {
         "vulnerabilities": 8,
@@ -290,10 +242,6 @@
         "Type, file, line, description, recommendation and fix are preserved from the source journal.",
         "Severity is replaced with reviewed triage severity."
       ]
-    },
-    "feedbackSummary": {
-      "updatedAt": "2026-11-10T11:28:45+00:00",
-      "applied": 0
     }
   }
 }
