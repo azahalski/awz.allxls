@@ -44,9 +44,19 @@ interface Base
      * Используется опцией SYSTEM_REPLACE_DATE для неизмененных (пропущенных
      * по хешу) элементов: ELEMENT_ID берется из хеша, без поиска по фильтру.
      * @param int $id ID элемента
+     * @param string $mode способ обновления даты: 'update' — старое ядро
+     *        (события), 'sql' — прямой UPDATE без событий
      * @return bool
      */
-    public function touchElement(string $entityId, int $id): bool;
+    public function touchElement(string $entityId, int $id, string $mode = 'update'): bool;
+
+    /**
+     * Батч-обновление даты изменения у списка элементов (одним запросом).
+     * Используется импортом для пропусков по хешу (SYSTEM_REPLACE_DATE_MODE=sql).
+     * @param array $ids список ID элементов
+     * @return int количество обработанных элементов
+     */
+    public function touchElements(string $entityId, array $ids): int;
 
     /**
      * Удаление элемента (правило импорта TYPE=delete).

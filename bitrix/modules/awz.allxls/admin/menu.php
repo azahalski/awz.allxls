@@ -62,6 +62,19 @@ if(!empty($level2)){
     ];
 }
 
+$historyMenu = [];
+if(AccessController::can(0,ActionDictionary::ACTION_HIST_VIEW)){
+    $historyMenu[] = [
+        "text" => "История изменений",
+        "url" => "/bitrix/admin/awz_allxls_history_list.php?lang=".LANGUAGE_ID,
+    ];
+    $items[] = [
+        "text" => "История",
+        "items_id" => str_replace('.','_',$module_id).'_history',
+        "items"=>$historyMenu
+    ];
+}
+
 if(empty($items)) return;
 $aMenu[] = array(
     "parent_menu" => "global_menu_content",

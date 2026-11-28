@@ -262,6 +262,10 @@ class PimportRules extends PimportHashes {
         $memEnd, $memPeakEnd
     );
     $resp['columns'] = $this->topColumns($colStats);
+    // маркер пропущенной строки: в режиме «по одному элементу» (STEP_BY_STEP)
+    // importAction продолжает обработку до следующего реального элемента,
+    // а не останавливается на пропуске
+    $resp['skip'] = true;
     // техническая информация пропущенной строки (только режим «по одному элементу»)
     if ($this->stepByStep) {
         $this->rowDebug['sheet'] = $sheetName;

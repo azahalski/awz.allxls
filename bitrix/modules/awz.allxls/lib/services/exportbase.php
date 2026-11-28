@@ -58,7 +58,9 @@ interface ExportBase
      * @param array $record запись источника
      * @param string $field код поля
      * @param string $delimiter разделитель множественных значений
+     * @param array $opts опции поля: PATH_DELIMETER (разделитель пути раздела),
+     *        SECTION_VALUE (что выводить для раздела: '' — название, id, code, xml_id)
      * @return string
      */
-    public function extractFieldValue(array $record, string $field, string $delimiter = ', '): string;
+    public function extractFieldValue(array $record, string $field, string $delimiter = ', ', array $opts = []): string;
 }

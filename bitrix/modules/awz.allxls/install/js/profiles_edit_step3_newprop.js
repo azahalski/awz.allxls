@@ -30,6 +30,20 @@
         'HTML': 'Пользовательские HTML'
     };
 
+    // типы новых UF-полей highload-блока (зеркало Profiles::ufTypeMap);
+    // E/G/H требуют привязку (ID инфоблока или другого HL-блока)
+    var NEW_UF_TYPES = {
+        'S': 'Строка',
+        'N': 'Число',
+        'D': 'Дата/время',
+        'B': 'Да/нет',
+        'L': 'Список',
+        'F': 'Файл',
+        'E': 'Элемент инфоблока',
+        'G': 'Раздел инфоблока',
+        'H': 'Запись HL-блока'
+    };
+
     // PROP[PROPINFO] — base64_encode(serialize(умолчания формы свойства)):
     // IBLOCK_ID=0, LIST_TYPE=L, ROW_COUNT=1, COL_COUNT=30, LINK_IBLOCK_ID=0,
     // MULTIPLE_CNT=5, SECTION_PROPERTY=Y, SMART_FILTER=N, DISPLAY_EXPANDED=N и т.д.
@@ -42,20 +56,33 @@
          * Вызывается из applyFieldsToSelect после заполнения групп полей.
          */
         appendNewPropGroup: function (select) {
-            if (!select || this.iblockId <= 0) return;
+            if (!select || (this.iblockId <= 0 && this.hlblockId <= 0)) return;
             // убираем ранее добавленную группу (перерисовка select2)
             var olds = select.querySelectorAll('optgroup[data-awz-new-prop]');
             for (var i = olds.length - 1; i >= 0; i--) olds[i].parentNode.removeChild(olds[i]);
 
             var group = document.createElement('optgroup');
-            group.setAttribute('label', 'Создать новое свойство');
-            group.setAttribute('data-awz-new-prop', 'Y');
-            Object.keys(NEW_PROP_TYPES).forEach(function (code) {
-                var opt = document.createElement('option');
-                opt.value = '__new:' + code;
-                opt.textContent = NEW_PROP_TYPES[code];
-                group.appendChild(opt);
-            });
+            if (this.iblockId > 0) {
+                // профиль инфоблока: свойства инфоблока (диалог Битрикса)
+                group.setAttribute('label', 'Создать новое свойство');
+                group.setAttribute('data-awz-new-prop', 'Y');
+                Object.keys(NEW_PROP_TYPES).forEach(function (code) {
+                    var opt = document.createElement('option');
+                    opt.value = '__new:' + code;
+                    opt.textContent = NEW_PROP_TYPES[code];
+                    group.appendChild(opt);
+                });
+            } else {
+                // профиль highload-блока: UF-поля (создание по API)
+                group.setAttribute('label', 'Создать новое поле');
+                group.setAttribute('data-awz-new-prop', 'Y');
+                Object.keys(NEW_UF_TYPES).forEach(function (code) {
+                    var opt = document.createElement('option');
+                    opt.value = '__ufnew:' + code;
+                    opt.textContent = NEW_UF_TYPES[code];
+                    group.appendChild(opt);
+                });
+            }
             select.appendChild(group);
 
             var self = this;
@@ -93,6 +120,10 @@
         onMapSelectChange: function (select) {
             if (select.__awzNewPropLock) return;
             var val = BX.util.trim(select.value || '');
+            if (val.indexOf('__ufnew:') === 0) {
+                this.onUfSelectChange(select, val.substring('__ufnew:'.length));
+                return;
+            }
             if (val.indexOf('__new:') !== 0) return;
             // блокировка от повторного входа: обработчик висит и на
             // нативном change, и на jQuery change select2
@@ -122,6 +153,129 @@
             askName(function (name) {
                 if (name === '') return;
                 self.openNewPropDialog(type, name, select);
+            });
+        },
+
+        /**
+         * Выбор опции «Создать новое поле» для профиля highload-блока:
+         * значение сбрасывается, запрашивается название (по умолчанию —
+         * заголовок колонки), для привязок E/G/H — ID инфоблока/HL-блока;
+         * поле создается по API (awz:allxls.api.profiles.createuf).
+         */
+        onUfSelectChange: function (select, type) {
+            if (select.__awzNewPropLock) return;
+            // блокировка от повторного входа: обработчик висит и на
+            // нативном change, и на jQuery change select2
+            select.__awzNewPropLock = true;
+            setTimeout(function () { select.__awzNewPropLock = false; }, 300);
+
+            // сбрасываем выбор (псевдозначение не сохраняется в сопоставление)
+            select.value = '';
+            if (window.jQuery && window.jQuery.fn && window.jQuery.fn.select2) {
+                window.jQuery(select).val('').trigger('change');
+            }
+
+            var self = this;
+            var defaultName = this.getColumnHeader(select);
+            var name = BX.util.trim(window.prompt('Название нового поля', defaultName || '') || '');
+            if (name === '') return;
+
+            // типам E/G/H нужна привязка: ID инфоблока (E/G) или HL-блока (H)
+            var bind = 0;
+            if (type === 'E' || type === 'G' || type === 'H') {
+                var bindTitle = (type === 'H')
+                    ? 'ID highload-блока для привязки'
+                    : 'ID инфоблока для привязки';
+                var bindRaw = BX.util.trim(window.prompt(bindTitle, '') || '');
+                bind = parseInt(bindRaw, 10) || 0;
+                if (bind <= 0) {
+                    this.notify('Поле не создано: для типа «' + (NEW_UF_TYPES[type] || type) + '» укажите ID для привязки', 'error');
+                    return;
+                }
+            }
+
+            var mapKey = '';
+            var wrap = select.closest ? select.closest('[data-col-maps]') : null;
+            if (wrap) mapKey = wrap.getAttribute('data-col-maps') || '';
+            this.__pendingNewProp = {
+                mapKey: mapKey,
+                code: this.normalizePropCode(name),
+                uf: true
+            };
+            var hlblockId = parseInt(this.hlblockId, 10) || 0;
+            this.ensureUniqueUfCode(hlblockId, this.normalizePropCode(name), function (code) {
+                self.createUfField(hlblockId, name, code, type, bind, select);
+            });
+        },
+
+        /**
+         * Проверка уникальности кода UF-поля в highload-блоке (ci) с
+         * автоматическим подбором суффикса _2, _3... до свободного кода.
+         */
+        ensureUniqueUfCode: function (hlblockId, code, callback) {
+            if (!hlblockId || code === '') { callback(code); return; }
+            var tryCode = function (candidate) {
+                BX.ajax.runAction('awz:allxls.api.profiles.ufcheck', {
+                    data: {hlblockId: hlblockId, code: candidate}
+                }).then(function (response) {
+                    var field = response.data && response.data.field;
+                    if (field) {
+                        var parts = candidate.split('_');
+                        var tail = parseInt(parts[parts.length - 1], 10);
+                        var next = isNaN(tail)
+                            ? candidate + '_2'
+                            : candidate.substring(0, candidate.length - String(tail).length - 1) + '_' + (tail + 1);
+                        tryCode(next);
+                    } else {
+                        callback(candidate);
+                    }
+                }, function () {
+                    callback(candidate); // ошибка проверки — создаем как есть
+                    if (window.console && console.warn) console.warn('[awz.allxls] ufcheck fail', candidate);
+                });
+            };
+            tryCode(code);
+        },
+
+        /**
+         * Создание UF-поля по API (idempotent по коду), перезагрузка полей
+         * и автовыбор созданного поля в select сопоставления.
+         */
+        createUfField: function (hlblockId, name, code, type, bind, select) {
+            if (!hlblockId || name === '') return;
+            var self = this;
+            var mapKey = '';
+            if (select) {
+                var wrap = select.closest ? select.closest('[data-col-maps]') : null;
+                if (wrap) mapKey = wrap.getAttribute('data-col-maps') || '';
+            }
+            this.__pendingNewProp = {
+                mapKey: mapKey,
+                code: code,
+                name: name,
+                uf: true
+            };
+            BX.ajax.runAction('awz:allxls.api.profiles.createuf', {
+                data: {
+                    hlblockId: hlblockId,
+                    name: name,
+                    code: code,
+                    type: type,
+                    multiple: 'N',
+                    bind: bind || 0
+                }
+            }).then(function (response) {
+                var field = response.data || {};
+                if (window.console && console.info) console.info('[awz.allxls] uf field created', field);
+                self.notify(
+                    (field.EXISTS ? 'Поле "' : 'Создано поле "') +
+                    (field.NAME || name) + '" (' + (field.FIELD_NAME || 'UF_' + (field.CODE || code)) + ')',
+                    'success'
+                );
+                self.loadFields();
+                self.waitForNewPropSelection(field.CODE || code);
+            }, function (response) {
+                self.notify(self.errorMessage(response, 'Ошибка создания поля'), 'error');
             });
         },
 
@@ -391,7 +545,10 @@
             code = code || pending.code || '';
             name = name || pending.name || '';
             if (!pending.mapKey || (!code && !name)) return;
-            var target = code ? 'PROPERTY_' + String(code).toUpperCase() : '';
+            var isUf = !!pending.uf;
+            var target = code
+                ? (isUf ? 'UF_' + String(code).toUpperCase() : 'PROPERTY_' + String(code).toUpperCase())
+                : '';
             var tries = 0;
             var timer = setInterval(function () {
                 tries++;
@@ -412,10 +569,12 @@
                         var match = false;
                         if (target && val.toUpperCase() === target.toUpperCase()) {
                             match = true;
-                        } else if (!target && name &&
-                            val.indexOf('PROPERTY_') === 0 &&
-                            txt.toLowerCase().indexOf(String(name).toLowerCase()) >= 0) {
-                            match = true;
+                        } else if (!target && name) {
+                            var fieldPrefix = isUf ? 'UF_' : 'PROPERTY_';
+                            if (val.indexOf(fieldPrefix) === 0 &&
+                                txt.toLowerCase().indexOf(String(name).toLowerCase()) >= 0) {
+                                match = true;
+                            }
                         }
                         if (match) {
                             select = s;

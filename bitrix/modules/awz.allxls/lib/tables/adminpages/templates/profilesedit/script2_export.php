@@ -15,7 +15,8 @@ use Bitrix\Main\Localization\Loc;
         AWZ_ALLXLS_PROFILE_FILE_EMPTY: '<?=\CUtil::JSEscape(Loc::getMessage('AWZ_ALLXLS_S_PROFILES_EDIT_FILE_EMPTY'))?>',
         AWZ_ALLXLS_PROFILE_FILE_SAVED: '<?=\CUtil::JSEscape(Loc::getMessage('AWZ_ALLXLS_S_PROFILES_EDIT_FILE_SAVED'))?>',
         AWZ_ALLXLS_PROFILE_DEST_IBLOCK_EMPTY: '<?=\CUtil::JSEscape(Loc::getMessage('AWZ_ALLXLS_S_PROFILES_EDIT_DEST_IBLOCK_EMPTY_MSG'))?>',
-        AWZ_ALLXLS_PROFILE_ORM_FILE_EMPTY: '<?=\CUtil::JSEscape(Loc::getMessage('AWZ_ALLXLS_S_PROFILES_EDIT_ORM_FILE_EMPTY'))?>'
+        AWZ_ALLXLS_PROFILE_ORM_FILE_EMPTY: '<?=\CUtil::JSEscape(Loc::getMessage('AWZ_ALLXLS_S_PROFILES_EDIT_ORM_FILE_EMPTY'))?>',
+        AWZ_ALLXLS_PROFILE_DEST_HLBLOCK_EMPTY: '<?=\CUtil::JSEscape(Loc::getMessage('AWZ_ALLXLS_S_PROFILES_EDIT_DEST_HLBLOCK_EMPTY_MSG') ?: 'Выберите highload-блок')?>'
     });
     BX.ready(function () {
         window.awzAllxlsProfilesEditFile = new Awz.Allxls.ProfilesEditFile({

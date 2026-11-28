@@ -788,6 +788,9 @@ class MapRules {
     /** @var array кеш проверок существования значения (#VALUE_FOUND#) */
     protected static array $valueFoundCache = [];
 
+    /** @var int максимум записей кеша checkValueExists (защита от исчерпания памяти на длинных прогонах) */
+    protected const VALUE_FOUND_CACHE_MAX = 100000;
+
     /** @var array кеш описаний свойств инфоблока (для checkValueExists) */
     protected static array $iblockPropsCache = [];
 
@@ -830,6 +833,12 @@ class MapRules {
             }
         }
         self::$valueFoundCache[$cacheKey] = $found;
+        // защита по памяти: на длинных прогонах с уникальными значениями
+        // кеш растет линейно — при превышении лимита сбрасывается
+        // (потеря части кеша дешевле падения по memory_limit)
+        if (count(self::$valueFoundCache) > self::VALUE_FOUND_CACHE_MAX) {
+            self::$valueFoundCache = [$cacheKey => $found];
+        }
         return $found;
     }
 

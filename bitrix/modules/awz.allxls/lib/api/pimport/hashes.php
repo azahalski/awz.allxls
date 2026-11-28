@@ -29,19 +29,27 @@ class PimportHashes extends PimportStats {
     protected const HASH_SKIP_MARK = 'skip';
 
 
+    protected function tracePhase(int $profileId, string $phase, array $context = []): void
+    {
+        Logger::debug('Фаза импорта: '.$phase, $context + ['profile_id' => $profileId, 'phase' => $phase]);
+    }
+
     protected function touchHashElement(int $profileId, string $rowHash, array $settings): void
 {
     if ((string)($settings['SYSTEM_REPLACE_DATE'] ?? 'N') !== 'Y') {
         return;
     }
     try {
-        $elementId = (int)ProfilesHashesTable::getRowElementId($profileId, $rowHash);
+        $rawElementId = ProfilesHashesTable::getRowElementId($profileId, $rowHash);
+        $elementId = (int)$rawElementId;
         if ($elementId <= 0) {
             // ELEMENT_ID в хеше пуст или это маркер пропуска по правилам
             // (HASH_SKIP_MARK): элемента нет — обновлять нечего
             Logger::debug(
-                'ELEMENT_ID не найден в хеше строки — дата не обновлена',
-                ['profile_id' => $profileId, 'row_hash' => $rowHash]
+                $rawElementId === self::HASH_SKIP_MARK
+                    ? 'Хеш строки с маркером skip (пропуск по правилам в прошлом прогоне) — элемента нет, дата не обновляется'
+                    : 'ELEMENT_ID не найден в хеше строки — дата не обновлена',
+                ['profile_id' => $profileId, 'row_hash' => $rowHash, 'element_id_raw' => $rawElementId]
             );
             return;
         }
@@ -49,11 +57,13 @@ class PimportHashes extends PimportStats {
         /** @var \Awz\Allxls\Services\Base $entityService */
         $entityService = $this->resolveService($destType);
         // замер времени обновления даты — в импорт-классе
-        $this->svcTime('touch', function () use ($entityService, $settings, $elementId) {
-            Handlers::withImportFlag(function () use ($entityService, $settings, $elementId) {
+        $touchMode = ((string)($settings['SYSTEM_REPLACE_DATE_MODE'] ?? 'update') === 'sql') ? 'sql' : 'update';
+        $this->svcTime('touch', function () use ($entityService, $settings, $elementId, $touchMode) {
+            Handlers::withImportFlag(function () use ($entityService, $settings, $elementId, $touchMode) {
                 $entityService->touchElement(
                     (string)($settings['IBLOCK_ID'] ?? ''),
-                    $elementId
+                    $elementId,
+                    $touchMode
                 );
             }, (string)($settings['IBLOCK_ID'] ?? ''));
         });

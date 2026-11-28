@@ -7,6 +7,8 @@ use Bitrix\Main\Localization\Loc;
 use Awz\Allxls\Handlers;
 use Awz\Allxls\Logger;
 use Awz\Allxls\Helper\ProfilesHelper;
+use Awz\Allxls\Services\History;
+use Awz\Allxls\Tables\HistoryTable;
 use Awz\Allxls\Tables\ProfilesTable;
 
 class iblock implements Base
@@ -56,6 +58,31 @@ class iblock implements Base
         }
 
         return $row ? $row : null;
+    }
+
+    /**
+     * Совпадает ли значение раздела из файла с текущим основным разделом
+     * элемента (пропуск неизмененных строк): значение резолвится БЕЗ создания
+     * разделов; совпадение — ровно один резолвленный ID и он равен текущему.
+     *
+     * @param int $iblockId ID инфоблока
+     * @param mixed $value значение раздела из файла (ID/путь/код/XML_ID)
+     * @param array $opts bind, level_delim, values_delim
+     * @param int $existingSectionId текущий основной раздел элемента
+     * @return bool
+     */
+    public function sectionValueMatches(int $iblockId, $value, array $opts, int $existingSectionId): bool
+    {
+        if ($iblockId <= 0 || $existingSectionId <= 0) {
+            return false;
+        }
+        $opts['create'] = false;
+        try {
+            $ids = $this->resolveSectionField($value, $iblockId, $opts);
+        } catch (\Throwable $e) {
+            return false;
+        }
+        return count($ids) === 1 && (int)$ids[0] === $existingSectionId;
     }
 
     /**
@@ -249,6 +276,16 @@ class iblock implements Base
             throw new \RuntimeException((string)$el->LAST_ERROR."\n".json_encode($saveFields, JSON_UNESCAPED_UNICODE));
         }
 
+        // property-only обновление (Update не вызывался): дату изменения
+        // элемента все равно обновляем — иначе обработанный элемент по
+        // TIMESTAMP_X выглядит «необработанным» (финишные опции, дедуп)
+        if (!$hasElementFields) {
+            Handlers::withImportFlag(
+                fn() => $this->touchElement((string)$entityId, (int)$id),
+                (string)$entityId
+            );
+        }
+
         $this->applyCatalog((int)$entityId, (int)$id, $catalog);
         // привязка множественных разделов (основной уже установлен через IBLOCK_SECTION)
         if ($hasSections) {
@@ -263,10 +300,17 @@ class iblock implements Base
     /**
      * @inheritDoc
      */
-    public function touchElement(string $entityId, int $id): bool
+    public function touchElement(string $entityId, int $id, string $mode = 'update'): bool
     {
         if (!\CModule::IncludeModule('iblock') || $id <= 0) {
             return false;
+        }
+
+        // режим 'sql' — прямой UPDATE b_iblock_element без ядра (события
+        // OnBefore/OnAfterElementUpdate не срабатывают, поиск не переиндексируется):
+        // максимум скорости на массовых пропусках по хешу
+        if ($mode === 'sql') {
+            return self::touchElementSql($id);
         }
 
         $el = new \CIBlockElement;
@@ -296,6 +340,62 @@ class iblock implements Base
         }
 
         return true;
+    }
+
+    /**
+     * Прямой SQL-апдейт даты изменения элемента (b_iblock_element.TIMESTAMP_X):
+     * без объектов ядра и событий — минимальная нагрузка на БД/PHP.
+     */
+    private static function touchElementSql(int $id): bool
+    {
+        try {
+            $connection = \Bitrix\Main\Application::getConnection();
+            $helper = $connection->getSqlHelper();
+            $connection->queryExecute(
+                'UPDATE b_iblock_element SET '
+                . $helper->quoteFieldName('TIMESTAMP_X') . ' = '
+                . $helper->getCurrentDateTimeFunction()
+                . ' WHERE ID = ' . (int)$id
+            );
+            return true;
+        } catch (\Throwable $e) {
+            Logger::warning('Не удалось обновить дату элемента (SQL)', [
+                'element_id' => $id,
+                'error' => $e->getMessage(),
+            ]);
+            return false;
+        }
+    }
+
+    /**
+     * @inheritDoc
+     *
+     * Батч: один UPDATE ... WHERE ID IN (...) на весь список (sql-режим touch).
+     */
+    public function touchElements(string $entityId, array $ids): int
+    {
+        $ids = array_values(array_unique(array_filter(array_map('intval', $ids))));
+        if (!$ids || !\CModule::IncludeModule('iblock')) {
+            return 0;
+        }
+        try {
+            $connection = \Bitrix\Main\Application::getConnection();
+            $helper = $connection->getSqlHelper();
+            $connection->queryExecute(
+                'UPDATE b_iblock_element SET '
+                . $helper->quoteFieldName('TIMESTAMP_X') . ' = '
+                . $helper->getCurrentDateTimeFunction()
+                . ' WHERE ID IN (' . implode(',', $ids) . ')'
+            );
+        } catch (\Throwable $e) {
+            Logger::warning('Не удалось обновить дату элементов (SQL-батч)', [
+                'entity_id' => $entityId,
+                'count' => count($ids),
+                'error' => $e->getMessage(),
+            ]);
+            return 0;
+        }
+        return count($ids);
     }
 
     /**
@@ -889,6 +989,10 @@ class iblock implements Base
                     continue;
                 }
                 $prepared[$fileField] = $this->formatFileValue($prepared[$fileField]);
+                // битый путь/URL — файл не трогаем (значение пропускается)
+                if ($prepared[$fileField] === false) {
+                    unset($prepared[$fileField]);
+                }
             }
         }
         // типы описаний (PREVIEW_TEXT_TYPE/DETAIL_TEXT_TYPE): если тип не задан
@@ -1031,12 +1135,23 @@ class iblock implements Base
             return $value;
         }
         $fileArray = \CFile::MakeFileArray((string)$value);
-        if (is_array($fileArray)) {
-            $fileArray['EXTERNAL_ID'] = $externalId !== '' ? $externalId : md5((string)$value);
-            // ключ в нижнем регистре читает CFile::SaveFile (file.php),
-            // в верхнем — только наша проверка неизменности
-            $fileArray['external_id'] = $fileArray['EXTERNAL_ID'];
+        // битый путь/URL (скачивание не удалось) — MakeFileArray возвращает
+        // массив без name/tmp_name (['type'=>'unknown']) или false:
+        // такой «файл» нельзя отдавать ядру (падение на PHP 8) — считаем
+        // значение битым и пропускаем его (false = значение не трогаем)
+        if (!is_array($fileArray)
+            || !isset($fileArray['name']) || (string)$fileArray['name'] === ''
+            || !isset($fileArray['tmp_name']) || (string)$fileArray['tmp_name'] === ''
+        ) {
+            Logger::warning('Битое файловое значение пропущено', [
+                'value' => (string)$value,
+            ]);
+            return false;
         }
+        $fileArray['EXTERNAL_ID'] = $externalId !== '' ? $externalId : md5((string)$value);
+        // ключ в нижнем регистре читает CFile::SaveFile (file.php),
+        // в верхнем — только наша проверка неизменности
+        $fileArray['external_id'] = $fileArray['EXTERNAL_ID'];
         return $fileArray;
     }
 
@@ -1275,11 +1390,16 @@ class iblock implements Base
                 }
             } else {
                 $fileArray = \CFile::MakeFileArray($path);
-                if (is_array($fileArray)) {
+                // битый путь/URL (нет name/tmp_name) — файл пропускается
+                if (is_array($fileArray) && !empty($fileArray['name']) && !empty($fileArray['tmp_name'])) {
                     $fileArray['EXTERNAL_ID'] = $md5;
                     $fileArray['external_id'] = $md5;
                     $final['n' . ($newIdx++)] = ['VALUE' => $fileArray, 'DESCRIPTION' => $desc];
                     $newCount++;
+                } else {
+                    Logger::warning('Битый URL файла пропущен', [
+                        'path' => $path,
+                    ]);
                 }
             }
         }
@@ -1965,6 +2085,20 @@ class iblock implements Base
                     }
                 ));
             }
+            // фолбэк для файловых свойств: разделитель в настройках не совпал
+            // с данными (например, в настройках запятая, а в файле ссылки через
+            // '|') — одиночная «ссылка» с '|' внутри ушла бы в MakeFileArray
+            // целиком и упала; '|' в URL входить не может, поэтому делим по ней
+            if ((string)($prop['PROPERTY_TYPE'] ?? '') === 'F'
+                && is_string($value) && str_contains($value, '|') && str_contains($value, '://')
+            ) {
+                $value = array_values(array_filter(
+                    array_map('trim', explode('|', $value)),
+                    function ($part) {
+                        return $part !== '';
+                    }
+                ));
+            }
         }
         // пустой массив для множественного свойства:
         // 'replace' — очистка свойства (false);
@@ -2217,6 +2351,10 @@ class iblock implements Base
                     return null;
                 }
                 $fileValue = $this->formatFileValue($value);
+                if ($fileValue === false) {
+                    // битый путь/URL — значение пропускается (свойство не трогаем)
+                    return null;
+                }
                 if ($desc !== '' && is_array($fileValue) && !isset($fileValue['del'])) {
                     return ['VALUE' => $fileValue, 'DESCRIPTION' => $desc];
                 }
@@ -3074,6 +3212,46 @@ class iblock implements Base
             .'</div>'
         .'</div>';
 
+        // варнинг к опции «Свойство по завершении»: отбор элементов по
+        // TIMESTAMP_X работает корректно только при включенной опции
+        // «Обновлять дату у неизмененных элементов» (SYSTEM_REPLACE_DATE)
+        $replaceDateOn = (string)($settings['SYSTEM_REPLACE_DATE'] ?? 'N') === 'Y';
+        if ($replaceDateOn) {
+            // опция включена — нейтральное подтверждение (не варнинг)
+            $okMsg = Loc::getMessage('AWZ_ALLXLS_SERVICES_IBLOCK_FINISH_SET_PROP_OK') ?: '';
+            if ($okMsg !== '') {
+                $html .= '<div class="ui-alert ui-alert-success" style="margin-top:5px;">'
+                    .'<span class="ui-alert-message">'
+                    .htmlspecialcharsbx($okMsg)
+                    .'</span>'
+                    .'<div style="margin-top:8px;">'
+                        .'<button type="button" class="awz-allxls-btn awz-allxls-btn--ghost" id="awz_allxls_finish_prop_save"'
+                        .' onclick="var b=document.getElementById(\'awz_allxls_profile_process_save\'); if(b){b.click();}"'
+                        .' title="'.htmlspecialcharsbx(Loc::getMessage('AWZ_ALLXLS_SERVICES_IBLOCK_FINISH_SAVE_TITLE') ?: 'Сохранить настройки финального этапа в профиль').'">'
+                        .htmlspecialcharsbx(Loc::getMessage('AWZ_ALLXLS_SERVICES_IBLOCK_FINISH_SAVE') ?: 'Сохранить')
+                        .'</button>'
+                    .'</div>'
+                .'</div>';
+            }
+        } else {
+            // опция выключена — критичный красный варнинг
+            $warnMsg = Loc::getMessage('AWZ_ALLXLS_SERVICES_IBLOCK_FINISH_SET_PROP_WARN') ?: '';
+            if ($warnMsg !== '') {
+                $html .= '<div class="ui-alert ui-alert-danger" style="margin-top:5px;">'
+                    .'<span class="ui-alert-message">'
+                    .htmlspecialcharsbx($warnMsg)
+                    .'</span>'
+                    .'<div style="margin-top:8px;">'
+                        .'<button type="button" class="awz-allxls-btn awz-allxls-btn--ghost" id="awz_allxls_finish_prop_save"'
+                        .' onclick="var b=document.getElementById(\'awz_allxls_profile_process_save\'); if(b){b.click();}"'
+                        .' title="'.htmlspecialcharsbx(Loc::getMessage('AWZ_ALLXLS_SERVICES_IBLOCK_FINISH_SAVE_TITLE') ?: 'Сохранить настройки финального этапа в профиль').'">'
+                        .htmlspecialcharsbx(Loc::getMessage('AWZ_ALLXLS_SERVICES_IBLOCK_FINISH_SAVE') ?: 'Сохранить')
+                        .'</button>'
+                    .'</div>'
+                .'</div>';
+            }
+        }
+
         // информация о последней очистке (заполняется агентом) — возле опций
         $process = is_array($settings['PROCESS'] ?? null) ? $settings['PROCESS'] : [];
         $info = is_array($process['FINISH_CLEAN_INFO'] ?? null) ? $process['FINISH_CLEAN_INFO'] : [];
@@ -3111,7 +3289,7 @@ class iblock implements Base
      * @param int $profileId ID профиля
      * @param array $info итог батча очистки
      */
-    protected static function saveFinishCleanInfo(int $profileId, array $info): void
+    public static function saveFinishCleanInfo(int $profileId, array $info): void
     {
         try {
             $profile = ProfilesTable::getById($profileId)->fetch();
@@ -3126,6 +3304,37 @@ class iblock implements Base
                 ['profile_id' => $profileId, 'error' => $e->getMessage()]
             );
         }
+    }
+
+    /**
+     * Порог времени старта прогона по охвату финализации:
+     * минимум RUN_STARTED среди ЗАВЕРШЕННЫХ (PROCESS.DONE=Y) импорт-профилей:
+     *  - $sectionId === null — только указанный профиль;
+     *  - $sectionId >= 0 — профили раздела с тем же инфоблоком-приемником.
+     * Используется и очисткой устаревших элементов (finishCleanAgent),
+     * и установкой свойства по завершении (Pimport::applyFinishProp).
+     *
+     * @param int $profileId ID профиля
+     * @param int|null $sectionId null — охват «текущий профиль», иначе ID раздела
+     * @param int $iblockId ID инфоблока-приемника
+     * @return int unix ts порога (0 — завершенных прогонов не найдено)
+     */
+    public static function getFinishStartedThreshold(int $profileId, ?int $sectionId, int $iblockId): int
+    {
+        $starts = [];
+        $rs = ProfilesTable::getList(['select' => ['ID', 'SECTION_ID', 'SETTINGS'], 'filter' => ['TYPE' => 'import']]);
+        while ($row = $rs->fetch()) {
+            if ($sectionId !== null && (int)$row['SECTION_ID'] !== $sectionId) continue;
+            if ($sectionId === null && (int)$row['ID'] !== $profileId) continue;
+            $st = is_array($row['SETTINGS'] ?? null) ? $row['SETTINGS'] : [];
+            if ((string)($st['DEST_TYPE'] ?? '') !== 'iblock') continue;
+            if ((int)($st['IBLOCK_ID'] ?? 0) !== $iblockId) continue;
+            $process = is_array($st['PROCESS'] ?? null) ? $st['PROCESS'] : [];
+            if ((string)($process['DONE'] ?? '') !== 'Y') continue;
+            $started = (int)($process['RUN_STARTED'] ?? 0);
+            if ($started > 0) $starts[] = $started;
+        }
+        return $starts ? min($starts) : 0;
     }
 
     /**
@@ -3161,21 +3370,9 @@ class iblock implements Base
             // (профили в обработке порог не меняют — ожидание не требуется)
             $scopeSection = (string)($settings['FINISH_CLEAN_SCOPE'] ?? 'profile') === 'section'
                 ? (int)($profile['SECTION_ID'] ?? 0) : null;
-            $starts = [];
-            $rs = ProfilesTable::getList(['select' => ['ID', 'SECTION_ID', 'SETTINGS'], 'filter' => ['TYPE' => 'import']]);
-            while ($row = $rs->fetch()) {
-                if ($scopeSection !== null && (int)$row['SECTION_ID'] !== $scopeSection) continue;
-                if ($scopeSection === null && (int)$row['ID'] !== $profileId) continue;
-                $st = is_array($row['SETTINGS'] ?? null) ? $row['SETTINGS'] : [];
-                if ((string)($st['DEST_TYPE'] ?? '') !== 'iblock') continue;
-                if ((int)($st['IBLOCK_ID'] ?? 0) !== $iblockId) continue;
-                $process = is_array($st['PROCESS'] ?? null) ? $st['PROCESS'] : [];
-                if ((string)($process['DONE'] ?? '') !== 'Y') continue;
-                $started = (int)($process['RUN_STARTED'] ?? 0);
-                if ($started > 0) $starts[] = $started;
-            }
-            if (!$starts) return '';
-            $threshold = \Bitrix\Main\Type\DateTime::createFromTimestamp(min($starts));
+            $thresholdTs = self::getFinishStartedThreshold($profileId, $scopeSection, $iblockId);
+            if ($thresholdTs <= 0) return '';
+            $threshold = \Bitrix\Main\Type\DateTime::createFromTimestamp($thresholdTs);
 
             // кандидаты: элементы старше порога, после курсора последнего
             // обработанного ID (прогресс между шагами агента)
@@ -3191,6 +3388,7 @@ class iblock implements Base
             $processed = 0;
             $hitTimeLimit = false;
             $deadline = microtime(true) + self::FINISH_CLEAN_TIME_LIMIT;
+            $historyOn = History::enabled();
             // без ограничения по количеству элементов — только по времени;
             // выборка чанками по 500 с курсором по ID
             while (microtime(true) < $deadline) {
@@ -3206,14 +3404,34 @@ class iblock implements Base
                         $hitTimeLimit = true;
                         break;
                     }
+                    // снимок до изменения/удаления — для журнала изменений
+                    $historyOld = $historyOn ? History::captureElement((string)$iblockId, $elementId, null, 'iblock') : null;
                     try {
                         if ($mode === 'delete') {
                             // внешнее удаление: событие OnBeforeIBlockElementDelete
                             // очищает хеши элемента (повторный импорт возможен)
-                            $ok += \CIBlockElement::Delete($elementId) ? 1 : 0;
+                            $deleted = \CIBlockElement::Delete($elementId);
+                            $ok += $deleted ? 1 : 0;
+                            // запись в журнал изменений: удаление финализацией
+                            if ($deleted && $historyOld !== null) {
+                                History::log(
+                                    HistoryTable::ACTION_DELETE,
+                                    (int)$profileId, (string)$iblockId, (string)$elementId,
+                                    $historyOld, [], 'iblock'
+                                );
+                            }
                         } else {
                             $el = new \CIBlockElement(false);
-                            $ok += $el->Update($elementId, ['ACTIVE' => 'N']) ? 1 : 0;
+                            $deactivated = $el->Update($elementId, ['ACTIVE' => 'N']);
+                            $ok += $deactivated ? 1 : 0;
+                            // запись в журнал изменений: деактивация финализацией
+                            if ($deactivated && $historyOld !== null) {
+                                History::log(
+                                    HistoryTable::ACTION_UPDATE,
+                                    (int)$profileId, (string)$iblockId, (string)$elementId,
+                                    ['ACTIVE' => 'Y'], ['ACTIVE' => 'N'], 'iblock'
+                                );
+                            }
                         }
                     } catch (\Throwable $e) {
                         $fail++;

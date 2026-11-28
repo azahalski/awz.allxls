@@ -152,21 +152,42 @@
             }
         },
 
+        /** Опции ротации выгрузок (блок «Обработчик завершения экспорта») */
+        getRotationParams: function () {
+            return {
+                rotation: this.getCheckboxValue('awz_allxls_export_rotation_on') ? 'Y' : 'N',
+                rotationMonthly: parseInt(this.getOptionValue('awz_allxls_export_rotation_monthly'), 10) || 0,
+                rotationWeekly: parseInt(this.getOptionValue('awz_allxls_export_rotation_weekly'), 10) || 0,
+                rotationDaily: parseInt(this.getOptionValue('awz_allxls_export_rotation_daily'), 10) || 0,
+                rotationHourly: parseInt(this.getOptionValue('awz_allxls_export_rotation_hourly'), 10) || 0
+            };
+        },
+
         saveParams: function () {
             var self = this;
             var hitTime = parseInt(this.getOptionValue(this.hitTimeId), 10) || 0;
             var maxTime = (parseInt(this.getOptionValue(this.maxTimeId), 10) || 0) * 60;
             var logNode = document.getElementById('awz_allxls_profile_process_log_errors');
             var logErrors = !!(logNode && logNode.checked);
+            var data = {
+                id: this.id,
+                hitTimeLimit: hitTime,
+                maxExecutionTime: maxTime,
+                logErrors: logErrors ? 'Y' : 'N',
+                requestDelay: parseInt(this.getOptionValue(this.requestDelayId), 10) || 0,
+                stepByStep: this.getCheckboxValue(this.stepByStepId) ? 'Y' : 'N'
+            };
+            // опции ротации (если блок сервиса присутствует на странице)
+            if (document.getElementById('awz_allxls_export_rotation_on')) {
+                var rot = this.getRotationParams();
+                data.rotation = rot.rotation;
+                data.rotationMonthly = rot.rotationMonthly;
+                data.rotationWeekly = rot.rotationWeekly;
+                data.rotationDaily = rot.rotationDaily;
+                data.rotationHourly = rot.rotationHourly;
+            }
             BX.ajax.runAction(this.saveParamsAction, {
-                data: {
-                    id: this.id,
-                    hitTimeLimit: hitTime,
-                    maxExecutionTime: maxTime,
-                    logErrors: logErrors ? 'Y' : 'N',
-                    requestDelay: parseInt(this.getOptionValue(this.requestDelayId), 10) || 0,
-                    stepByStep: this.getCheckboxValue(this.stepByStepId) ? 'Y' : 'N'
-                }
+                data: data
             }).then(function () {
                 self.tick(true);
             }, function (response) {
@@ -180,15 +201,24 @@
         saveSettings: function () {
             var self = this;
             var maxTime = (parseInt(this.getOptionValue(this.maxTimeId), 10) || 0) * 60;
+            var data = {
+                id: this.id,
+                hitTimeLimit: parseInt(this.getOptionValue(this.hitTimeId), 10) || 0,
+                maxExecutionTime: maxTime,
+                logErrors: this.getCheckboxValue('awz_allxls_profile_process_log_errors') ? 'Y' : 'N',
+                requestDelay: parseInt(this.getOptionValue(this.requestDelayId), 10) || 0,
+                stepByStep: this.getCheckboxValue(this.stepByStepId) ? 'Y' : 'N'
+            };
+            if (document.getElementById('awz_allxls_export_rotation_on')) {
+                var rot = this.getRotationParams();
+                data.rotation = rot.rotation;
+                data.rotationMonthly = rot.rotationMonthly;
+                data.rotationWeekly = rot.rotationWeekly;
+                data.rotationDaily = rot.rotationDaily;
+                data.rotationHourly = rot.rotationHourly;
+            }
             BX.ajax.runAction(this.saveParamsAction, {
-                data: {
-                    id: this.id,
-                    hitTimeLimit: parseInt(this.getOptionValue(this.hitTimeId), 10) || 0,
-                    maxExecutionTime: maxTime,
-                    logErrors: this.getCheckboxValue('awz_allxls_profile_process_log_errors') ? 'Y' : 'N',
-                    requestDelay: parseInt(this.getOptionValue(this.requestDelayId), 10) || 0,
-                    stepByStep: this.getCheckboxValue(this.stepByStepId) ? 'Y' : 'N'
-                }
+                data: data
             }).then(function () {
                 self.setStatus(BX.message('AWZ_ALLXLS_S_PROFILES_EDIT_STEP4_SAVED'), false);
             }, function (response) {
@@ -586,7 +616,8 @@
         },
 
         /**
-         * Ссылка на файл выгрузки.
+         * Ссылка на файл выгрузки (с ?timestamp против кеша браузера)
+         * и дата файла (Last-Modified из HEAD-запроса).
          */
         renderFileLink: function () {
             var node = document.getElementById(this.itemId);
@@ -595,10 +626,31 @@
                 node.innerHTML = '';
                 return;
             }
+            // timestamp против кеша: каждый рендер ссылки — уникальный URL
+            var url = this.fileUrl + (this.fileUrl.indexOf('?') === -1 ? '?' : '&')
+                + 't=' + Date.now();
+            var urlEsc = BX.util.htmlspecialchars(url);
+            var pathEsc = BX.util.htmlspecialchars(this.fileUrl);
             node.innerHTML = '<div class="awz-allxls-card__title" style="font-size:14px;">'
                 + BX.util.htmlspecialchars(BX.message('AWZ_ALLXLS_EXPORT_FILE')) + ':</div>'
-                + '<a href="' + BX.util.htmlspecialchars(this.fileUrl) + '" target="_blank" style="display:inline-block;margin-top:6px;">'
-                + BX.util.htmlspecialchars(this.fileUrl) + '</a>';
+                + '<a href="' + urlEsc + '" target="_blank" style="display:inline-block;margin-top:6px;">'
+                + pathEsc + '</a>'
+                + '<div id="awz_allxls_export_file_date" style="margin-top:4px;font-size:12px;color:#666;"></div>';
+            // дата файла: Last-Modified из HEAD-запроса (без скачивания файла)
+            var xhr = new XMLHttpRequest();
+            xhr.open('HEAD', url, true);
+            xhr.onload = function () {
+                var lm = xhr.getResponseHeader('Last-Modified');
+                if (!lm) return;
+                var d = new Date(lm);
+                if (isNaN(d.getTime())) return;
+                var pad = function (n) { return (n < 10 ? '0' : '') + n; };
+                var txt = d.getDate() + '.' + pad(d.getMonth() + 1) + '.' + d.getFullYear()
+                    + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes());
+                var node2 = document.getElementById('awz_allxls_export_file_date');
+                if (node2) node2.textContent = txt;
+            };
+            xhr.send();
         },
 
         updateProgressBar: function () {

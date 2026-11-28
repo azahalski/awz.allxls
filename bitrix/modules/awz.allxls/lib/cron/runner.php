@@ -148,6 +148,34 @@ class Runner
     }
 
     /**
+     * Блокировка профиля (атомарная): используется Runner::runProfile для
+     * cron-прогона и Pimport::historyrollbackstep для отката журнала —
+     * на время отката профиль нельзя запустить импортом/cron-ом.
+     * @param int $id
+     * @return bool false — профиль уже заблокирован
+     */
+    public static function acquireLock(int $id): bool
+    {
+        if ($id <= 0) return false;
+        self::ensureColumns();
+        try {
+            $conn = \Bitrix\Main\Application::getConnection();
+            $table = ProfilesTable::getTableName();
+            $now = \Bitrix\Main\Type\DateTime::createFromTimestamp(time());
+            // атомарно: UPDATE ... WHERE CRON_RUNNING <> 'Y'
+            $conn->queryExecute(sprintf(
+                "UPDATE %s SET CRON_RUNNING = 'Y', CRON_START_TIME = %s WHERE ID = %d AND (CRON_RUNNING IS NULL OR CRON_RUNNING <> 'Y')",
+                $conn->getSqlHelper()->quote($table),
+                $conn->getSqlHelper()->convertToDbDateTime($now),
+                $id
+            ));
+            return (int)$conn->getAffectedRowsCount() > 0;
+        } catch (\Throwable $e) {
+            return false;
+        }
+    }
+
+    /**
      * Принудительное снятие блокировки профиля.
      * @param int $id
      * @return bool

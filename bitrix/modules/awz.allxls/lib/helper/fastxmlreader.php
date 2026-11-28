@@ -72,6 +72,14 @@ class FastXmlReader {
 
 	/** @var resource|null raw-хэндл файла для поиска закрывающего тега элемента (байтовый курсор) */
 	private $rawFh = null;
+	/** @var resource|null файловый хэндл пошагового скана итогов (scanTotalsStep) */
+	private $scanFh = null;
+	/** @var string буфер пошагового скана итогов */
+	private string $scanBuf = '';
+	/** @var int байтовое смещение $this->scanBuf[0] в файле */
+	private int $scanBufStart = 0;
+	/** @var int текущая позиция скана внутри scanBuf */
+	private int $scanBufPos = 0;
 
 	/** @var string персистентный буфер лексера scanItemEnd (не читается заново на каждую строку) */
 	private string $rawBuf = '';
@@ -82,6 +90,20 @@ class FastXmlReader {
 	/** @var int текущая позиция скана внутри rawBuf */
 	private int $rawBufPos = 0;
 
+	/** @var string|null кеш определения многобайтовой кодировки ('' — не mb, иначе UTF-16LE/BE, UTF-32LE/BE) */
+	private ?string $mbEncCache = null;
+
+	/** @var resource|null хэндл сканера гигантских элементов для многобайтовых кодировок */
+	private $mbFh = null;
+	/** @var string буфер сканера многобайтовых файлов */
+	private string $mbBuf = '';
+	/** @var int байтовое смещение $this->mbBuf[0] в файле */
+	private int $mbBufStart = 0;
+	/** @var int текущая позиция скана внутри mbBuf */
+	private int $mbBufPos = 0;
+	/** @var bool сканер многобайтовых файлов дал сбой (битая позиция) — больше не пытаемся */
+	private bool $mbScanFailed = false;
+
 	/** @var bool читатель достиг конца потока (read()/next() вернули false):
 	 * nodeType после EOF остается stale-ELEMENT — без флага seekNextItem
 	 * зациклится на том же теге, а collectElement уйдет в рекурсию */
@@ -90,9 +112,58 @@ class FastXmlReader {
 	/** @var array карта именованных ключей колонок: ключ (tag_translitname) => исходное значение атрибута name */
 	private array $namesMap = [];
 
+	/** @var bool собирать namesMap (только чтение шапки/сэмплов). При импорте
+	 * карта не нужна, а на файлах с тысячами уникальных именованных элементов
+	 * (<param name="...">) ее накопление исчерпывает память за один хит */
+	private bool $collectNames = false;
+
+	/** @var int максимум байт одного значения строки (текст узла/атрибут).
+	 * Огромные текстовые узлы (мегабайты в одном <offer>) при сборке строки
+	 * размножаются копиями (значение + json_encode для хеша) и исчерпывают
+	 * память; сверх лимита значение обрезается */
+	public const VALUE_MAX_BYTES = 1048576;
+
+	/** @var int максимум байт элемента листа (по лексеру): элемент большего
+	 * размера пропускается целиком — один гигантский текстовый узел внутри
+	 * материализуется $reader->value целиком и уносит процесс по памяти */
+	public const ITEM_MAX_BYTES = 8388608;
+
+	/** @var int максимум буфера скана конца элемента (лексер scanItemEnd):
+	 * элемент большего размера не может быть валидным листом — скан
+	 * прерывается до того, как уйдет до конца файла и умрет по таймауту */
+	public const SCAN_BUF_MAX = 16777216;
+
+	/** @var bool расширенная трассировка ридера (env AWZ_ALLXLS_FASTXML_DEBUG=1) */
+	protected bool $dbgEnabled;
+
+	/** @var float таймер текущей строки readNextRow */
+	protected float $dbgRowT0 = 0.0;
+
+	/** @var int счетчик readNextRow за процесс (для корреляции записей лога) */
+	protected int $dbgRowSeq = 0;
+
+	/** @var array накопленные тайминги фаз readNextRow (мс) за процесс */
+	protected array $dbgTimers = [];
+
+	/**
+	 * Срез байтов файла для диагностики (очистка управляющих символов).
+	 */
+	protected function dbgSample(int $offset, int $len = 512): string
+	{
+		$fh = @fopen($this->absPath, 'rb');
+		if (!$fh) {
+			return '';
+		}
+		fseek($fh, max(0, $offset));
+		$raw = (string)fread($fh, $len);
+		fclose($fh);
+		return (string)preg_replace('/[\x00-\x08\x0B\x0C\x0E-\x1F]/', '?', $raw);
+	}
+
 	public function __construct(string $absPath, array $paths = [])
 	{
 		$this->absPath = $absPath;
+		$this->dbgEnabled = (string)getenv('AWZ_ALLXLS_FASTXML_DEBUG') === '1';
 		foreach ($paths as $path) {
 			$segments = self::parsePath((string)$path);
 			if (count($segments) < 2) {
@@ -110,6 +181,42 @@ class FastXmlReader {
 	public function __destruct()
 	{
 		$this->close();
+	}
+
+	/**
+	 * Отладочная запись в PSR-лог (только при AWZ_ALLXLS_FASTXML_DEBUG=1).
+	 */
+	protected function dbg(string $msg, array $ctx = []): void
+	{
+		if (!$this->dbgEnabled) {
+			return;
+		}
+		\Awz\Allxls\Logger::debug('FastXmlReader[dbg]: ' . $msg, $ctx);
+	}
+
+	/**
+	 * Замер фазы трассировки: накапливает мс по ключу (для сводки строки).
+	 */
+	protected function dbgPhase(string $key, float $from): void
+	{
+		if (!$this->dbgEnabled) {
+			return;
+		}
+		$ms = (microtime(true) - $from) * 1000;
+		$this->dbgTimers[$key] = ($this->dbgTimers[$key] ?? 0) + $ms;
+		return;
+	}
+
+	/** Включена ли расширенная трассировка. */
+	public function isDebugEnabled(): bool
+	{
+		return $this->dbgEnabled;
+	}
+
+	/** Накопленные тайминги фаз (мс) за процесс. */
+	public function getDebugTimers(): array
+	{
+		return $this->dbgTimers;
 	}
 
 	/**
@@ -189,6 +296,179 @@ class FastXmlReader {
 	}
 
 	/**
+	 * Пошаговый скан итогового количества строк листа (лимитированный по времени):
+	 * продолжается с байтовой позиции и стека тегов прошлого вызова — большой файл
+	 * сканируется за несколько вызовов без выхода за лимит времени хита.
+	 *
+	 * Сопоставление элемента листа — суффикс-матчинг стека (как в seekNextItem/
+	 * scanItemEnd), CDATA/комментарии/PI пропускаются. При достижении дедлайна
+	 * посреди элемента листа позиция откатывается к началу его стартового тега
+	 * (элемент будет пересчитан при следующем вызове — count не завышается).
+	 *
+	 * @param int $sheetIndex индекс листа
+	 * @param int $fromByte байтовая позиция продолжения скана
+	 * @param array $stackState стек открытых тегов прошлого вызова (имена, localName)
+	 * @param int $count накопленное количество элементов листа
+	 * @param float $deadline microtime(true), после которого скан останавливается
+	 * @return array {pos: int, stack: array, count: int, done: bool}
+	 */
+	public function scanTotalsStep(int $sheetIndex, int $fromByte, array $stackState, int $count, float $deadline): array
+	{
+		$result = ['pos' => $fromByte, 'stack' => array_values($stackState), 'count' => $count, 'done' => false];
+		if (!isset($this->sheets[$sheetIndex]) || !is_file($this->absPath)) {
+			$result['done'] = true;
+			return $result;
+		}
+		if ($this->scanFh === null) {
+			$this->scanFh = @fopen($this->absPath, 'rb');
+			if (!$this->scanFh) {
+				$result['done'] = true;
+				return $result;
+			}
+		}
+		if ($fromByte !== $this->scanBufStart + $this->scanBufPos) {
+			$this->scanBuf = '';
+			$this->scanBufStart = max(0, $fromByte);
+			$this->scanBufPos = 0;
+		}
+		$size = (int)@filesize($this->absPath);
+		if ($this->scanBufStart >= $size) {
+			$result['done'] = true;
+			return $result;
+		}
+		$segments = $this->sheets[$sheetIndex]['SEGMENTS'];
+		$leaf = strtolower((string)end($segments));
+		$need = count($segments) - 1;
+		$parents = array_slice($segments, 0, $need);
+		$stack = array_values($stackState);
+		$openCnt = 0;
+		$ckpt = null; // {pos, stack, count} — откат при дедлайне посреди элемента
+		$needMore = false;
+		// возобновляемый скан незавершенного тега/CDATA между чанками
+		// (координаты — в системе текущего буфера)
+		$tagScanFrom = -1;
+		$tagQuote = '';
+		$cdataScanFrom = -1;
+		while (true) {
+			if ($this->scanBufPos > 0) {
+				$this->scanBuf = substr($this->scanBuf, $this->scanBufPos);
+				$this->scanBufStart += $this->scanBufPos;
+				$this->scanBufPos = 0;
+			}
+			if ($this->scanBuf === '' || $needMore) {
+				if (microtime(true) >= $deadline) {
+					return $ckpt !== null ? $ckpt : $result;
+				}
+				if (ftell($this->scanFh) !== $this->scanBufStart) {
+					fseek($this->scanFh, $this->scanBufStart);
+				}
+				$chunk = fread($this->scanFh, 65536);
+				if ($chunk === false || $chunk === '') {
+					$result['pos'] = $size;
+					$result['stack'] = [];
+					$result['count'] = $count;
+					$result['done'] = true;
+					return $result;
+				}
+				$this->scanBuf .= $chunk;
+				$needMore = false;
+			}
+			$buf = (string)substr($this->scanBuf, $this->scanBufPos);
+			$bufStart = $this->scanBufStart + $this->scanBufPos;
+			$bufLen = strlen($buf);
+			$i = 0;
+			while ($i < $bufLen) {
+				if (microtime(true) >= $deadline) {
+					return $ckpt !== null ? $ckpt : [
+						'pos' => $bufStart + $i, 'stack' => $stack, 'count' => $count, 'done' => false,
+					];
+				}
+				$lt = strpos($buf, '<', $i);
+				if ($lt === false) {
+					$i = $bufLen;
+					break;
+				}
+				// скан конца тега возобновляемый (позиция/кавычка между чанками)
+				if ($tagScanFrom < $lt) {
+					$tagScanFrom = $lt;
+					$tagQuote = '';
+				}
+				$tagEnd = $this->findTagEnd($buf, $lt, $bufLen, $tagScanFrom, $tagQuote);
+				if ($tagEnd === -1) {
+					$i = $lt;
+					$tagScanFrom -= $lt;
+					$needMore = true;
+					break;
+				}
+				$tagScanFrom = -1;
+				$tagQuote = '';
+				$first = $buf[$lt + 1];
+				if ($first === '!' || $first === '?') {
+					if (substr($buf, $lt, 9) === '<![CDATA[') {
+						$end = strpos($buf, ']]>', max($lt + 9, $cdataScanFrom));
+						if ($end === false) {
+							$i = $lt;
+							$cdataScanFrom = max($cdataScanFrom - $lt, $lt + 9) - $lt;
+							$needMore = true;
+							break;
+						}
+						$cdataScanFrom = -1;
+						$i = $end + 3;
+						continue;
+					}
+					$i = $tagEnd + 1;
+					continue;
+				}
+				if ($first === '/') {
+					$name = $this->tagToken(substr($buf, $lt, $tagEnd - $lt + 1));
+					if ($name !== '') {
+						for ($k = count($stack) - 1; $k >= 0; $k--) {
+							if ($stack[$k] === $name) {
+								$stack = array_slice($stack, 0, $k);
+								break;
+							}
+						}
+						if ($openCnt > 0 && count($stack) < $openCnt) {
+							$count++;
+							$openCnt = 0;
+							$ckpt = null;
+						}
+					}
+					$i = $tagEnd + 1;
+					continue;
+				}
+				$name = $this->tagToken(substr($buf, $lt, $tagEnd - $lt + 1));
+				$isSelfClose = $tagEnd > 0 && $buf[$tagEnd - 1] === '/';
+				$cnt = count($stack);
+				if ($name !== '' && $name === $leaf
+					&& $cnt >= $need
+					&& ($need === 0 || !array_diff_assoc($parents, array_slice($stack, -$need)))
+				) {
+					if ($isSelfClose) {
+						$count++;
+						$i = $tagEnd + 1;
+						continue;
+					}
+					// чекпоинт ДО входа в элемент листа: при дедлайне посреди
+					// элемента продолжим с этого же тега (элемент пересчитается)
+					$ckpt = [
+						'pos' => $bufStart + $lt,
+						'stack' => $stack,
+						'count' => $count,
+						'done' => false,
+					];
+					$openCnt = $cnt + 1;
+				}
+				if (!$isSelfClose) {
+					$stack[] = $name;
+				}
+				$i = $tagEnd + 1;
+			}
+			$this->scanBufPos += $i;
+		}
+	}
+
+	/**
 	 * Порядок ключей колонок для выравнивания строк (устанавливается перед openSheet)
 	 */
 	public function setKeys(array $keys): void
@@ -222,9 +502,30 @@ class FastXmlReader {
 			fclose($this->rawFh);
 			$this->rawFh = null;
 		}
+		if ($this->scanFh !== null) {
+			fclose($this->scanFh);
+			$this->scanFh = null;
+		}
+		if ($this->mbFh !== null) {
+			fclose($this->mbFh);
+			$this->mbFh = null;
+		}
+		$this->mbBuf = '';
+		$this->mbBufStart = 0;
+		$this->mbBufPos = 0;
 		$this->rawBuf = '';
 		$this->rawBufStart = 0;
 		$this->rawBufPos = 0;
+		$this->scanBuf = '';
+		$this->scanBufStart = 0;
+		$this->scanBufPos = 0;
+		if ($this->dbgEnabled && $this->dbgTimers) {
+			$__sum = [];
+			foreach ($this->dbgTimers as $__k => $__v) {
+				$__sum[$__k.'_ms'] = round($__v, 2);
+			}
+			\Awz\Allxls\Logger::debug('FastXmlReader[dbg]: итоговые тайминги readNextRow (мс)', $__sum);
+		}
 	}
 
 	/**
@@ -277,6 +578,10 @@ class FastXmlReader {
 						$this->reader = $reader;
 						$this->state['sheetIndex'] = $sheetIndex;
 						$this->trackByte = true;
+						\Awz\Allxls\Logger::debug(
+							'FastXmlReader: чтение продолжено с байтовой позиции',
+							['path' => $this->sheets[$sheetIndex]['PATH'], 'byte_pos' => $bytePos, 'last_row' => $this->state['lastRow']]
+						);
 						return true;
 					}
 					$reader->close();
@@ -284,9 +589,19 @@ class FastXmlReader {
 			}
 			// позиция не открылась (за пределами файла/не на границе тега) —
 			// фолбэк на промотку seek-ом
+			\Awz\Allxls\Logger::warning(
+				'FastXmlReader: байтовая позиция курсора недействительна — промотка с начала файла (O(lastRow), замедляет хит)',
+				['path' => $this->sheets[$sheetIndex]['PATH'], 'byte_pos' => $bytePos, 'file_size' => $size, 'last_row' => $this->state['lastRow']]
+			);
 			$this->state['bytePos'] = 0;
 		}
 		$this->trackByte = $this->isByteScanFile();
+		if (!$this->trackByte) {
+			\Awz\Allxls\Logger::info(
+				'FastXmlReader: многобайтовая кодировка — байтовый курсор недоступен, промотка с начала файла на каждом открытии листа',
+				['path' => $this->sheets[$sheetIndex]['PATH'], 'last_row' => $this->state['lastRow']]
+			);
+		}
 		$reader = $this->openStream($segments);
 		if (!$reader) {
 			return false;
@@ -316,13 +631,97 @@ class FastXmlReader {
 		if ($this->state['done'] || $this->reader === null || !isset($this->sheets[$this->state['sheetIndex']])) {
 			return ['row' => $this->state['lastRow'] + 1, 'data' => null];
 		}
+		$this->dbgRowSeq++;
+		$this->dbgRowT0 = microtime(true);
+		$__seq = $this->dbgRowSeq;
+		$__rowNo = $this->state['lastRow'] + 1;
+		$__bytePos0 = (int)$this->state['bytePos'];
+		$this->dbg('row:start', ['seq' => $__seq, 'row' => $__rowNo, 'byte_pos' => $__bytePos0]);
 		$segments = $this->sheets[$this->state['sheetIndex']]['SEGMENTS'];
-		if (!$this->seekNextItem($this->reader, $segments)) {
+		$__t = microtime(true);
+		$seekOk = $this->seekNextItem($this->reader, $segments);
+		$this->dbgPhase('seek', $__t);
+		if (!$seekOk) {
+			$this->dbg('row:seek_done_eof', ['seq' => $__seq, 'row' => $__rowNo, 'ms' => round((microtime(true) - $__t) * 1000, 2)]);
 			$this->state['done'] = true;
 			$this->close();
 			return ['row' => $this->state['lastRow'] + 1, 'data' => null];
 		}
-		$values = $this->readItem($this->reader, $segments);
+		// защита по памяти: гигантский элемент (десятки МБ текста в одном узле)
+		// материализуется $reader->value одной аллокацией и убивает процесс
+		// по memory_limit молча (fatal без warning). Размер элемента оцениваем
+		// байтовым лексером до чтения: превышение — тело пропускается,
+		// значения строки собираются только из атрибутов
+		$__itemEnd = -1;
+		$__itemSkip = false;
+		if ($this->trackByte) {
+			$__t = microtime(true);
+			$__itemEnd = $this->scanItemEnd($this->state['bytePos'], $segments);
+			$this->dbgPhase('scan', $__t);
+			if ($__itemEnd < 0) {
+				\Awz\Allxls\Logger::warning(
+					'FastXmlReader: scanItemEnd не смог определить конец элемента листа — лимит размера не проверен',
+					['path' => $this->sheets[$this->state['sheetIndex']]['PATH'] ?? '', 'row' => $this->state['lastRow'] + 1, 'byte_pos' => $this->state['bytePos'], 'ms' => round((microtime(true) - $__t) * 1000, 2), 'seq' => $__seq]
+				);
+			} else {
+				$this->dbg('row:scan_ok', ['seq' => $__seq, 'row' => $__rowNo, 'byte_pos' => $__bytePos0, 'item_end' => $__itemEnd, 'item_bytes' => $__itemEnd - $__bytePos0, 'ms' => round((microtime(true) - $__t) * 1000, 2)]);
+			}
+		} else {
+			// многобайтовые кодировки (UTF-16/32): лимит гигантских элементов
+			// работает и для них — raw-сканер по байтовым паттернам тегов
+			// (байтовый курсор для позиционирования reader недоступен, но
+			// для оценки размера элемента он не нужен)
+			$__itemEnd = $this->scanItemEndMb($this->state['bytePos'], $segments);
+			if ($__itemEnd < 0 && !$this->mbScanFailed) {
+				// сканер не нашел конец элемента (не EOF): позиция курсора
+				// недостоверна — проверки размера отключаются (fail-safe:
+				// ложный пропуск валидной строки опаснее снятой защиты)
+				$this->mbScanFailed = true;
+				\Awz\Allxls\Logger::info(
+					'FastXmlReader: mb-сканер не определил конец элемента — контроль размера отключен',
+					['path' => $this->sheets[$this->state['sheetIndex']]['PATH'] ?? '', 'row' => $this->state['lastRow'] + 1, 'byte_pos' => $this->state['bytePos']]
+				);
+			}
+		}
+		if ($__itemEnd >= 0 && ($__itemEnd - $this->state['bytePos']) > self::ITEM_MAX_BYTES) {
+			$__itemSkip = true;
+			\Awz\Allxls\Logger::warning(
+				'FastXmlReader: пропущен гигантский элемент листа (превышен лимит размера)',
+				[
+					'row' => $this->state['lastRow'] + 1,
+					'byte_pos' => $this->state['bytePos'],
+					'item_bytes' => $__itemEnd - $this->state['bytePos'],
+					'limit' => self::ITEM_MAX_BYTES,
+					'encoding' => $this->trackByte ? 'single-byte' : $this->mbEncoding(),
+				]
+			);
+		}
+		if ($__itemSkip) {
+			// пропускаем тело элемента (reader встанет после закрывающего тега),
+			// значения — только атрибуты самого элемента листа
+			$__t = microtime(true);
+			$values = [];
+			if ($this->reader->hasAttributes) {
+				while ($this->reader->moveToNextAttribute()) {
+					$attrName = $this->reader->localName;
+					if ($attrName === '' || $attrName === 'xmlns') continue;
+					$this->addValue(
+						$values,
+						$this->makeKey([$segments[count($segments) - 1], $attrName], true),
+						(string)$this->reader->value
+					);
+				}
+				$this->reader->moveToElement();
+			}
+			$this->skipItemBody($this->reader);
+			$this->dbgPhase('skip_body', $__t);
+			$this->dbg('row:giant_skipped', ['seq' => $__seq, 'row' => $__rowNo, 'ms' => round((microtime(true) - $__t) * 1000, 2)]);
+		} else {
+			$__t = microtime(true);
+			$values = $this->readItem($this->reader, $segments);
+			$this->dbgPhase('read_item', $__t);
+			$this->dbg('row:read_item', ['seq' => $__seq, 'row' => $__rowNo, 'keys' => count($values), 'ms' => round((microtime(true) - $__t) * 1000, 2)]);
+		}
 		if ($this->readerEof) {
 			// EOF внутри тела элемента (файл оборван): читатель дальше не
 			// сдвинется — это последний элемент листа
@@ -332,12 +731,49 @@ class FastXmlReader {
 		// элемента (последний обработанный байт) — между хитами чтение
 		// продолжается с нее без промотки (как у CSV)
 		if ($this->trackByte) {
-			$pos = $this->scanItemEnd($this->state['bytePos'], $segments);
+			// конец текущего элемента уже найден первым сканом (оценка размера) —
+			// повторный scanItemEnd от старого bytePos сбрасывал буфер и
+			// пересканировал элемент заново (двойная работа на каждой строке)
+			$pos = ($__itemEnd >= 0 && $this->trackByte) ? $__itemEnd : $this->scanItemEnd($this->state['bytePos'], $segments);
+			if ($pos < 0) {
+				// закрывающий тег не найден (обрыв файла/битая позиция): курсор
+				// сбросится в 0 — следующий хит проматывает файл с начала
+				\Awz\Allxls\Logger::warning(
+					'FastXmlReader: закрывающий тег элемента листа не найден — байтовый курсор сброшен, следующий хит начнет промотку с начала файла',
+					['path' => $this->sheets[$this->state['sheetIndex']]['PATH'] ?? '', 'byte_pos' => $this->state['bytePos'], 'last_row' => $this->state['lastRow']]
+				);
+			}
 			$this->state['bytePos'] = $pos >= 0 ? $pos : 0;
+		} elseif (!$this->mbScanFailed && $__itemEnd >= 0) {
+			// многобайтовые кодировки: байтовая позиция используется ТОЛЬКО
+			// для оценки размера следующего элемента (лимит гигантских узлов),
+			// reader позиционируется промоткой с начала (isByteScanFile()=false)
+			$this->state['bytePos'] = $__itemEnd;
 		}
 		$this->state['lastRow']++;
 		$rowNum = $this->state['lastRow'];
 		$data = $this->alignRow($values);
+		$__totalMs = round((microtime(true) - $this->dbgRowT0) * 1000, 2);
+		if ($__totalMs > 1000) {
+			// медленная строка — фиксируется ВСЕГДА (не только в dbg-режиме):
+			// именно такие строки умирают по max_execution_time
+			\Awz\Allxls\Logger::warning(
+				'FastXmlReader: медленная строка (риск max_execution_time)',
+				[
+					'seq' => $__seq, 'row' => $rowNum, 'ms' => $__totalMs,
+					'byte_pos' => $__bytePos0, 'next_byte_pos' => (int)$this->state['bytePos'],
+					'item_bytes' => (int)$this->state['bytePos'] - $__bytePos0,
+					'row_memory_mb' => round(memory_get_usage(true) / 1048576, 2),
+					'row_peak_mb' => round(memory_get_peak_usage(true) / 1048576, 2),
+				]
+			);
+		}
+		$this->dbg('row:done', [
+			'seq' => $__seq, 'row' => $rowNum, 'ms' => $__totalMs,
+			'byte_pos' => $__bytePos0, 'next_byte_pos' => (int)$this->state['bytePos'],
+			'keys' => count($data),
+			'rows_total_ms' => round(array_sum($this->dbgTimers), 2),
+		]);
 		return ['row' => $rowNum, 'data' => $data];
 	}
 
@@ -353,6 +789,7 @@ class FastXmlReader {
 	{
 		$maxItems = max(1, $maxItems);
 		$this->namesMap = [];
+		$this->collectNames = true;
 		$result = [];
 		foreach ($this->sheets as $index => $sheet) {
 			$segments = $sheet['SEGMENTS'];
@@ -451,6 +888,7 @@ class FastXmlReader {
 		}
 		$reader = new \XMLReader();
 		if (!$reader->open($uri, null, LIBXML_NOWARNING | LIBXML_NOERROR)) {
+			$this->dbg('openStream:failed', ['uri' => mb_substr($uri, 0, 300)]);
 			return null;
 		}
 		$this->elemStack = [];
@@ -472,10 +910,17 @@ class FastXmlReader {
 		$depth = count($segments);
 		$leaf = $segments[$depth - 1];
 		$stack = &$this->elemStack;
+		$__dbgReads = 0;
 		// reader может уже стоять на ELEMENT (после collectElement курсор —
 		// на узле, следующем за закрывающим тегом прочитанного элемента)
 		$current = $reader->nodeType;
 		while (true) {
+			if ($this->dbgEnabled) {
+				$__dbgReads++;
+				if ($__dbgReads % 50000 === 0) {
+					$this->dbg('seekNextItem:progress', ['reads' => $__dbgReads, 'stack_depth' => count($stack)]);
+				}
+			}
 			if ($current === \XMLReader::ELEMENT) {
 				// самозакрытый тег: может быть элементом листа (только атрибуты)
 				if ($reader->isEmptyElement) {
@@ -509,6 +954,7 @@ class FastXmlReader {
 			}
 			if (!$reader->read()) {
 				$this->readerEof = true;
+				$this->dbg('seekNextItem:eof', ['reads' => $__dbgReads, 'stack_depth' => count($stack)]);
 				return false;
 			}
 			$current = $reader->nodeType;
@@ -564,7 +1010,9 @@ class FastXmlReader {
 			// именованный элемент листа: ключи от имени тега
 			// <warehouse name="Самара" unit="шт">5</warehouse> -> warehouse_samara, warehouse_samara_unit
 			$leaf = $this->makeKey([ProfilesHelper::transliterate($leafTag), ProfilesHelper::transliterate($leafNameAttr)]);
-			$this->namesMap[$leaf] = $leafNameAttr;
+			if ($this->collectNames) {
+				$this->namesMap[$leaf] = $leafNameAttr;
+			}
 			foreach ($leafAttrs as $attrName => $attrValue) {
 				$this->addValue($values, $this->makeKey([$leaf, $attrName], true), $attrValue);
 			}
@@ -684,7 +1132,9 @@ class FastXmlReader {
 				if ($nameAttr !== '') {
 					// именованный элемент: ключи формируются от имени тега (без префикса родителя)
 					$childPrefix = $this->makeKey([ProfilesHelper::transliterate($childName), ProfilesHelper::transliterate($nameAttr)]);
-					$this->namesMap[$childPrefix] = $nameAttr;
+					if ($this->collectNames) {
+						$this->namesMap[$childPrefix] = $nameAttr;
+					}
 					foreach ($childAttrs as $attrName => $attrValue) {
 						// <warehouse name="Самара" unit="шт"> -> warehouse_samara_unit
 						$this->addValue($values, $this->makeKey([$childPrefix, $attrName], true), $attrValue);
@@ -724,7 +1174,10 @@ class FastXmlReader {
 				continue;
 			}
 			if ($type === \XMLReader::TEXT || $type === \XMLReader::CDATA) {
-				$text .= (string)$reader->value;
+				// защита по памяти: гигантский текстовый узел не копим целиком
+				if (strlen($text) < self::VALUE_MAX_BYTES) {
+					$text .= (string)$reader->value;
+				}
 			}
 			if (!$reader->read()) {
 				$this->readerEof = true;
@@ -759,6 +1212,9 @@ class FastXmlReader {
 	protected function addValue(array &$values, string $key, string $value): void
 	{
 		if ($key === '') return;
+		if (strlen($value) > self::VALUE_MAX_BYTES) {
+			$value = substr($value, 0, self::VALUE_MAX_BYTES).'...';
+		}
 		if (isset($values[$key])) {
 			if (is_array($values[$key])) {
 				$values[$key][] = $value;
@@ -784,6 +1240,15 @@ class FastXmlReader {
 		}
 		$head = (string)fread($fh, 2048);
 		fclose($fh);
+		// BOM: в UTF-16/32 декларация encoding записана с паддингом и
+		// регуляркой не находится — кодировку определяем по BOM явно
+		$bom = substr($head, 0, 4);
+		if (str_starts_with($bom, "\xFF\xFE\x00\x00")
+			|| str_starts_with($bom, "\x00\x00\xFE\xFF")
+			|| str_starts_with($bom, "\xFF\xFE")
+			|| str_starts_with($bom, "\xFE\xFF")) {
+			return false;
+		}
 		if (preg_match('/encoding\s*=\s*["\']([^"\']+)["\']/i', $head, $m)) {
 			$enc = strtoupper(trim($m[1]));
 			$enc = str_replace(['/', '\\', '-', ' '], '', $enc);
@@ -818,12 +1283,15 @@ class FastXmlReader {
 		if (!is_file($this->absPath) || $from < 0) {
 			return -1;
 		}
+		$__dbgT0 = microtime(true);
+		$__dbgChunks = 0;
 		if ($this->rawFh === null) {
 			$this->rawFh = @fopen($this->absPath, 'rb');
 			if (!$this->rawFh) {
 				return -1;
 			}
 		}
+		$__dbgContinued = ($from === $this->rawBufStart + $this->rawBufPos);
 		if ($from !== $this->rawBufStart + $this->rawBufPos) {
 			// скан не продолжение текущего буфера — сброс (close/смена листа)
 			$this->rawBuf = '';
@@ -843,6 +1311,11 @@ class FastXmlReader {
 		$stack = $parents;
 		$openCnt = 0; // размер стека в момент входа в элемент листа
 		$needMore = false; // тег не завершен в буфере — докачать данные
+		// возобновляемый скан незавершенного тега/CDATA между чанками
+		// (координаты — в системе текущего буфера)
+		$tagScanFrom = -1;
+		$tagQuote = '';
+		$cdataScanFrom = -1;
 		while (true) {
 			if ($this->rawBufPos > 0) {
 				// потребленное в начале буфера отбрасывается
@@ -852,14 +1325,60 @@ class FastXmlReader {
 			}
 			if ($this->rawBuf === '' || $needMore) {
 				// в буфере нет данных или тег не завершен — читаем следующий чанк
-				if (ftell($this->rawFh) < $this->rawBufStart) {
+				// предохранитель: незакрытый элемент листа (битая позиция/кривой
+				// файл) иначе копит буфер до конца файла и скан уходит в O(n²) —
+				// fatal по max_execution_time в findTagEnd
+				if (strlen($this->rawBuf) > self::SCAN_BUF_MAX) {
+					// дамп байтов: с чего стартовал скан и что в хвосте буфера —
+					// по ним видно, где лексер потерял синхронизацию
+					\Awz\Allxls\Logger::warning(
+						'FastXmlReader: превышен лимит буфера скана конца элемента — скан прерван',
+						[
+							'path' => $this->sheets[($this->state['sheetIndex'] ?? 0)]['PATH'] ?? '',
+							'byte_pos' => $this->state['bytePos'] ?? 0,
+							'buf_bytes' => strlen($this->rawBuf),
+							'limit' => self::SCAN_BUF_MAX,
+							'chunks' => $__dbgChunks,
+							'ms' => round((microtime(true) - $__dbgT0) * 1000, 2),
+							'continued' => $__dbgContinued,
+							'scan_from' => $from,
+							'scan_buf_start' => $this->rawBufStart,
+							'sample_from' => $this->dbgSample($from, 600),
+							'sample_tail' => mb_substr($this->rawBuf, -600),
+							'scan_pos' => $this->rawBufStart + $this->rawBufPos,
+						]
+					);
+					$this->dbg('scanItemEnd:guard_trip', [
+						'from' => $from, 'buf_bytes' => strlen($this->rawBuf), 'chunks' => $__dbgChunks,
+						'ms' => round((microtime(true) - $__dbgT0) * 1000, 2),
+					]);
+					return -1;
+				}
+				if (ftell($this->rawFh) !== $this->rawBufStart) {
 					fseek($this->rawFh, $this->rawBufStart);
 				}
 				$chunk = fread($this->rawFh, 65536);
 				if ($chunk === false || $chunk === '') {
+					\Awz\Allxls\Logger::warning(
+						'FastXmlReader: скан конца элемента уперся в EOF — закрывающий тег не найден',
+						[
+							'from' => $from,
+							'chunks' => $__dbgChunks,
+							'buf_bytes' => strlen($this->rawBuf),
+							'ms' => round((microtime(true) - $__dbgT0) * 1000, 2),
+							'sample_from' => $this->dbgSample($from, 600),
+							'scan_pos' => $this->rawBufStart + $this->rawBufPos,
+						]
+					);
 					return -1;
 				}
 				$this->rawBuf .= $chunk;
+				$__dbgChunks++;
+				$this->dbg('scanItemEnd:chunk', [
+					'from' => $from, 'chunk_no' => $__dbgChunks,
+					'buf_bytes' => strlen($this->rawBuf),
+					'resume_tag' => $tagScanFrom, 'resume_cdata' => $cdataScanFrom,
+				]);
 				$needMore = false;
 			}
 			$buf = (string)substr($this->rawBuf, $this->rawBufPos);
@@ -874,24 +1393,35 @@ class FastXmlReader {
 					break;
 				}
 				// тег начинается с '<' — ищем конец '>' с учетом кавычек
-				$tagEnd = $this->findTagEnd($buf, $lt, $bufLen);
+				// (скан возобновляемый: позиция/кавычка сохранены с прошлого чанка)
+				if ($tagScanFrom < $lt) {
+					$tagScanFrom = $lt;
+					$tagQuote = '';
+				}
+				$tagEnd = $this->findTagEnd($buf, $lt, $bufLen, $tagScanFrom, $tagQuote);
 				if ($tagEnd === -1) {
-					// тег не завершен в буфере — докачиваем следующий чанк
+					// тег не завершен в буфере — докачиваем следующий чанк;
+					// позиция скана сохраняется (пересчет буфера не нужен)
 					$i = $lt;
+					$tagScanFrom -= $lt;
 					$needMore = true;
 					break;
 				}
+				$tagScanFrom = -1;
+				$tagQuote = '';
 				$first = $buf[$lt + 1];
 				if ($first === '!' || $first === '?') {
 					// CDATA / комментарий / DOCTYPE / PI — содержимое не содержит
 					// разметки: пропускаем целиком (CDATA может включать '<')
 					if (substr($buf, $lt, 9) === '<![CDATA[') {
-						$end = strpos($buf, ']]>', $lt + 9);
+						$end = strpos($buf, ']]>', max($lt + 9, $cdataScanFrom));
 						if ($end === false) {
 							$i = $lt;
+							$cdataScanFrom = max($cdataScanFrom - $lt, $lt + 9) - $lt;
 							$needMore = true;
 							break;
 						}
+						$cdataScanFrom = -1;
 						$i = $end + 3;
 						continue;
 					}
@@ -910,6 +1440,12 @@ class FastXmlReader {
 						}
 						// стек уронился ниже уровня элемента листа — его тег закрыт
 						if ($openCnt > 0 && count($stack) < $openCnt) {
+							$this->dbg('scanItemEnd:closed', [
+								'from' => $from, 'end' => $bufStart + $tagEnd + 1,
+								'item_bytes' => $bufStart + $tagEnd + 1 - $from,
+								'chunks' => $__dbgChunks, 'continued' => $__dbgContinued,
+								'ms' => round((microtime(true) - $__dbgT0) * 1000, 2),
+							]);
 							return $this->rawCursor($bufStart + $tagEnd + 1);
 						}
 					}
@@ -926,6 +1462,11 @@ class FastXmlReader {
 				) {
 					// элемент листа начался (самозакрытый — сразу конец)
 					if ($isSelfClose) {
+						$this->dbg('scanItemEnd:self_closed', [
+							'from' => $from, 'end' => $bufStart + $tagEnd + 1,
+							'chunks' => $__dbgChunks, 'continued' => $__dbgContinued,
+							'ms' => round((microtime(true) - $__dbgT0) * 1000, 2),
+						]);
 						return $this->rawCursor($bufStart + $tagEnd + 1);
 					}
 					$openCnt = $cnt + 1;
@@ -937,6 +1478,263 @@ class FastXmlReader {
 			}
 			// буфер исчерпан (тег не завершен / разметки нет) — докачиваем
 			$this->rawBufPos += $i;
+		}
+	}
+
+	/**
+	 * Многобайтовая кодировка файла (UTF-16LE/BE, UTF-32LE/BE) или '' —
+	 * однобайтовая/UTF-8. Определяется по BOM, затем по декларации encoding
+	 * (UTF-16/UTF-32 без указания endianness — по умолчанию LE). Кеш на процесс.
+	 */
+	protected function mbEncoding(): string
+	{
+		if ($this->mbEncCache !== null) {
+			return $this->mbEncCache;
+		}
+		$this->mbEncCache = '';
+		$fh = @fopen($this->absPath, 'rb');
+		if (!$fh) {
+			return '';
+		}
+		$head = (string)fread($fh, 2048);
+		fclose($fh);
+		$bom = substr($head, 0, 4);
+		if (str_starts_with($bom, "\xFF\xFE\x00\x00")) {
+			$this->mbEncCache = 'UTF-32LE';
+		} elseif (str_starts_with($bom, "\x00\x00\xFE\xFF")) {
+			$this->mbEncCache = 'UTF-32BE';
+		} elseif (str_starts_with($bom, "\xFF\xFE")) {
+			$this->mbEncCache = 'UTF-16LE';
+		} elseif (str_starts_with($bom, "\xFE\xFF")) {
+			$this->mbEncCache = 'UTF-16BE';
+		} elseif (preg_match('/encoding\s*=\s*["\'](UTF-?(16|32))["\']/i', $head, $m)) {
+			$this->mbEncCache = (int)$m[2] === 32 ? 'UTF-32LE' : 'UTF-16LE';
+		}
+		return $this->mbEncCache;
+	}
+
+	/**
+	 * Проверка: ASCII-строка $seq (с паддингом кодировки) начинается в $buf с позиции $pos
+	 */
+	protected function mbSeqAt(string $buf, int $pos, string $seq): bool
+	{
+		$padLen = strlen($this->mbPadChar('<'));
+		$len = strlen($seq) * $padLen;
+		if ($pos < 0 || $pos + $len > strlen($buf)) {
+			return false;
+		}
+		for ($k = 0; $k < strlen($seq); $k++) {
+			if (substr($buf, $pos + $k * $padLen, $padLen) !== $this->mbPadChar($seq[$k])) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/**
+	 * Байтовое представление ASCII-символа в многобайтовой кодировке файла
+	 */
+	protected function mbPadChar(string $ch): string
+	{
+		$enc = $this->mbEncoding();
+		$be = str_ends_with($enc, 'BE');
+		$pad = $enc === 'UTF-32LE' || $enc === 'UTF-32BE' ? "\x00\x00\x00" : "\x00";
+		return $be ? $pad.$ch : $ch.$pad;
+	}
+
+	/**
+	 * Raw-скан конца текущего элемента листа для многобайтовых кодировок
+	 * (UTF-16/32): тот же алгоритм, что scanItemEnd, но теги ищутся по
+	 * байтовым паттернам с NUL-паддингом (ASCII-теги побайтово предсказуемы).
+	 * Используется ТОЛЬКО для оценки размера элемента (лимит гигантских узлов)
+	 * — для позиционирования reader байтовый курсор многобайтовых файлов
+	 * неприменим.
+	 *
+	 * @param int $from байтовое смещение, с которого начинать скан
+	 * @param array $segments путь листа (последний сегмент — сам элемент)
+	 * @return int смещение сразу после закрывающего тега, -1 — не найдено
+	 */
+	protected function scanItemEndMb(int $from, array $segments): int
+	{
+		$enc = $this->mbEncoding();
+		if ($enc === '' || !is_file($this->absPath) || $from < 0 || $this->mbScanFailed) {
+			return -1;
+		}
+		if ($this->mbFh === null) {
+			$this->mbFh = @fopen($this->absPath, 'rb');
+			if (!$this->mbFh) {
+				$this->mbScanFailed = true;
+				return -1;
+			}
+		}
+		if ($from !== $this->mbBufStart + $this->mbBufPos) {
+			$this->mbBuf = '';
+			$this->mbBufStart = $from;
+			$this->mbBufPos = 0;
+		}
+		$size = (int)@filesize($this->absPath);
+		if ($from >= $size) {
+			return -1;
+		}
+		$depth = count($segments);
+		$leaf = $segments[$depth - 1];
+		$need = $depth - 1;
+		$parents = array_slice($segments, 0, $need);
+		$stack = $parents;
+		$openCnt = 0;
+		$lt = $this->mbPadChar('<');
+		$padLen = strlen($lt);
+		$isBe = str_ends_with($enc, 'BE');
+		// символ padding-байта в имени/границе: для LE паддинг после символа,
+		// для BE — перед; ASCII-байты символов идут с шагом padLen
+		$charAt = function (string $buf, int $pos) use ($isBe, $padLen): string {
+			return $isBe ? $buf[$pos + $padLen - 1] : $buf[$pos];
+		};
+		$needMore = false;
+		while (true) {
+			if ($this->mbBufPos > 0) {
+				$this->mbBuf = substr($this->mbBuf, $this->mbBufPos);
+				$this->mbBufStart += $this->mbBufPos;
+				$this->mbBufPos = 0;
+			}
+			if ($this->mbBuf === '' || $needMore) {
+				if (ftell($this->mbFh) !== $this->mbBufStart) {
+					fseek($this->mbFh, $this->mbBufStart);
+				}
+				$chunk = fread($this->mbFh, 131072);
+				if ($chunk === false || $chunk === '') {
+					$this->mbScanFailed = true;
+					return -1;
+				}
+				$this->mbBuf .= $chunk;
+				$needMore = false;
+			}
+			$buf = (string)substr($this->mbBuf, $this->mbBufPos);
+			$bufStart = $this->mbBufStart + $this->mbBufPos;
+			$bufLen = strlen($buf);
+			$i = 0;
+			while ($i < $bufLen) {
+				$ltPos = strpos($buf, $lt, $i);
+				if ($ltPos === false) {
+					$i = $bufLen;
+					break;
+				}
+				$i = $ltPos + $padLen;
+				// EOF внутри кандидата-тега — докачиваем
+				if ($i + $padLen > $bufLen) {
+					$i = $ltPos;
+					$needMore = true;
+					break;
+				}
+				$isClose = false;
+				if ($charAt($buf, $i) === '/') {
+					$isClose = true;
+					$i += $padLen;
+				} elseif ($charAt($buf, $i) === '!') {
+					// CDATA / комментарий / DOCTYPE / PI — пропускаем целиком
+					$isCdata = $this->mbSeqAt($buf, $ltPos, '<![CDATA[');
+					if ($isCdata) {
+						// ищем ']]>' (три пад-символа подряд)
+						$brPos = strpos($buf, $this->mbPadChar(']'), $i);
+						$found = false;
+						while ($brPos !== false) {
+							if ($this->mbSeqAt($buf, $brPos, ']]>')) {
+								$seqLen = 3 * $padLen;
+								if ($brPos + $seqLen > $bufLen) {
+									// хвост ']]>' в следующем чанке
+									$i = $brPos;
+									$needMore = true;
+									break 2;
+								}
+								$i = $brPos + $seqLen;
+								$found = true;
+								break;
+							}
+							$brPos = strpos($buf, $this->mbPadChar(']'), $brPos + $padLen);
+						}
+						if (!$found) {
+							$i = $ltPos;
+							$needMore = true;
+							break;
+						}
+						continue;
+					}
+					// комментарий/DOCTYPE/PI — до ближайшего '>'
+					$gt = strpos($buf, $this->mbPadChar('>'), $i);
+					if ($gt === false) {
+						$i = $ltPos;
+						$needMore = true;
+						break;
+					}
+					$i = $gt + $padLen;
+					continue;
+				}
+				// читаем имя тега: ASCII-символы имени с паддингом
+				$name = '';
+				while (true) {
+					if ($i + $padLen > $bufLen) {
+						$i = $ltPos;
+						$needMore = true;
+						break 2;
+					}
+					$c = $charAt($buf, $i);
+					if ($c === ' ' || $c === "\t" || $c === "\r" || $c === "\n" || $c === '>' || $c === '/') {
+						break;
+					}
+					if (!preg_match('/[A-Za-z0-9_\:\.\-]/', $c)) {
+						// не тег (мусорный '<' в тексте) — сдвиг и поиск следующего
+						break;
+					}
+					$name .= $c;
+					$i += $padLen;
+				}
+				if ($name === '') {
+					continue;
+				}
+				// самозакрытый: '/' перед '>' — проверяем хвост тега
+				$isSelfClose = false;
+				if ($charAt($buf, $i) === '/') {
+					// возможно самозакрытие, а возможно '/имя' в тексте; считаем
+					// самозакрытым только если дальше следует '>'
+					if ($i + 2 * $padLen <= $bufLen && substr($buf, $i + $padLen, $padLen) === $this->mbPadChar('>')) {
+						$isSelfClose = true;
+					}
+				}
+				if ($isClose) {
+					$lname = mb_strtolower($name);
+					// снимаем элемент со стека (как в scanItemEnd: поиск имени
+					// по стеку, а не только leaf — иначе стек не падает и
+					// глубина элемента листа не детектируется)
+					for ($k = count($stack) - 1; $k >= 0; $k--) {
+						if ($stack[$k] === $lname) {
+							$stack = array_slice($stack, 0, $k);
+							break;
+						}
+					}
+					if ($openCnt > 0 && count($stack) < $openCnt) {
+						$end = $bufStart + $i + $padLen; // после закрывающего '>'
+						$this->mbBufPos = max(0, $end - $this->mbBufStart);
+						return $end;
+					}
+					continue;
+				}
+				$cnt = count($stack);
+				if (mb_strtolower($name) === $leaf
+					&& $cnt >= $need
+					&& ($need === 0 || !array_diff_assoc($parents, array_slice($stack, -$need)))
+				) {
+					if ($isSelfClose) {
+						$end = $bufStart + $i + 2 * $padLen; // после '/>'
+						$this->mbBufPos = max(0, $end - $this->mbBufStart);
+						return $end;
+					}
+					$openCnt = $cnt + 1;
+				}
+				if (!$isSelfClose) {
+					$stack[] = mb_strtolower($name);
+				}
+			}
+			$this->mbBufPos += $i;
 		}
 	}
 
@@ -979,11 +1777,17 @@ class FastXmlReader {
 	/**
 	 * Поиск закрывающего '>' тега с учетом кавычек в атрибутах
 	 * (<category name="a>b">). Возвращает индекс '>' или -1 (тег не завершен).
+	 *
+	 * Возобновляемый скан: $scanFrom/$quoteState (по ссылке) сохраняют позицию
+	 * и состояние кавычки между вызовами — при докачке чанка новый strpos
+	 * идет с места остановки, а не с начала тега (иначе гигантский незакрытый
+	 * тег копится в буфере и повторный скан каждого чанка дает O(n²) —
+	 * fatal по max_execution_time).
 	 */
-	protected function findTagEnd(string $buf, int $lt, int $bufLen): int
+	protected function findTagEnd(string $buf, int $lt, int $bufLen, int &$scanFrom = -1, string &$quoteState = ''): int
 	{
-		$i = $lt + 1;
-		$quote = '';
+		$i = ($scanFrom > $lt) ? $scanFrom : $lt + 1;
+		$quote = $quoteState;
 		while ($i < $bufLen) {
 			$cand = $bufLen;
 			if ($quote === '') {
@@ -993,16 +1797,18 @@ class FastXmlReader {
 				if ($q1 !== false && $q1 < $cand) { $cand = $q1; $quote = '"'; }
 				$q2 = strpos($buf, "'", $i);
 				if ($q2 !== false && $q2 < $cand) { $cand = $q2; $quote = "'"; }
-				if ($cand === $bufLen) return -1;
-				if ($cand === $gt) return $cand;
+				if ($cand === $bufLen) { $scanFrom = $bufLen; $quoteState = $quote; return -1; }
+				if ($cand === $gt) { $scanFrom = -1; $quoteState = ''; return $cand; }
 			} else {
 				$q = strpos($buf, $quote, $i);
-				if ($q === false) return -1;
+				if ($q === false) { $scanFrom = $bufLen; $quoteState = $quote; return -1; }
 				$cand = $q;
 				$quote = '';
 			}
 			$i = $cand + 1;
 		}
+		$scanFrom = $bufLen;
+		$quoteState = $quote;
 		return -1;
 	}
 
@@ -1040,8 +1846,13 @@ class FastXmlReader {
 		}
 		$reader = new \XMLReader();
 		if (!$reader->open('awzseek://' . $offset . '|' . str_replace('\\', '/', $this->absPath) . $parentsUri . $encUri, null, LIBXML_NOWARNING | LIBXML_NOERROR)) {
+			$this->dbg('openStreamAt:failed', [
+				'offset' => $offset,
+				'uri' => mb_substr('awzseek://' . $offset . '|' . str_replace('\\', '/', $this->absPath) . $parentsUri . $encUri, 0, 300),
+			]);
 			return null;
 		}
+		$this->dbg('openStreamAt:ok', ['offset' => $offset, 'parents' => count($parents), 'enc' => $enc]);
 		$this->elemStack = [];
 		$this->readerEof = false;
 		return $reader;

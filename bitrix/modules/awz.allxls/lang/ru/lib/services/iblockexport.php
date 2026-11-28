@@ -1,0 +1,22 @@
+<?php
+$MESS['AWZ_ALLXLS_SERVICES_IBLOCKEXPORT_FINISH_INFO'] = 'Обработчик завершения подключен. По окончании экспорта срабатывает событие onAwzAllxlsExportFinish (модуль awz.allxls) — дополнительные действия сейчас не заданы.';
+$MESS['AWZ_ALLXLS_SERVICES_IBLOCKEXPORT_ROTATION_ON'] = 'Ротация выгрузок (резервное копирование)';
+$MESS['AWZ_ALLXLS_SERVICES_IBLOCKEXPORT_ROTATION_HELP'] = 'По окончании экспорта финальный файл копируется в архивные слоты: ежедневные, недельные и месячные копии хранятся по одному файлу на слот (карусель). Копии лежат рядом с файлом выгрузки: rotation/profile_<ID>/daily|weekly|monthly/s<N>/';
+$MESS['AWZ_ALLXLS_SERVICES_IBLOCKEXPORT_ROTATION_MONTHLY'] = 'Месячных копий';
+$MESS['AWZ_ALLXLS_SERVICES_IBLOCKEXPORT_ROTATION_WEEKLY'] = 'Недельных копий';
+$MESS['AWZ_ALLXLS_SERVICES_IBLOCKEXPORT_ROTATION_DAILY'] = 'Ежедневных копий';
+$MESS['AWZ_ALLXLS_SERVICES_IBLOCKEXPORT_ROTATION_HOURLY'] = 'Часовых копий';
+$MESS['AWZ_ALLXLS_SERVICES_IBLOCKEXPORT_ROTATION_SAVE'] = 'Сохранить';
+$MESS['AWZ_ALLXLS_SERVICES_IBLOCKEXPORT_ROTATION_SAVE_TITLE'] = 'Сохранить настройки ротации в профиль';
+$MESS['AWZ_ALLXLS_SERVICES_IBLOCKEXPORT_FIELDS_BASE'] = 'Поля';
+$MESS['AWZ_ALLXLS_SERVICES_IBLOCKEXPORT_FIELDS_PROPS'] = 'Свойства';
+$MESS['AWZ_ALLXLS_SERVICES_IBLOCKEXPORT_FIELDS_PRICES'] = 'Цены';
+$MESS['AWZ_ALLXLS_SERVICES_IBLOCKEXPORT_FIELDS_CATALOG'] = 'Каталог';
+$MESS['AWZ_ALLXLS_SERVICES_IBLOCKEXPORT_FIELDS_CATALOG_UF'] = 'Каталог (UF-поля)';
+$MESS['AWZ_ALLXLS_SERVICES_IBLOCKEXPORT_FIELDS_STORES'] = 'Склады';
+$MESS['AWZ_ALLXLS_SERVICES_IBLOCKEXPORT_ROTATION_LIST'] = 'Доступные резервные копии';
+$MESS['AWZ_ALLXLS_SERVICES_IBLOCKEXPORT_ROTATION_LIST_EMPTY'] = 'Резервных копий пока нет — они появятся после завершения экспорта.';
+$MESS['AWZ_ALLXLS_SERVICES_IBLOCKEXPORT_ROTATION_PERIOD_DAILY'] = 'Ежедневная';
+$MESS['AWZ_ALLXLS_SERVICES_IBLOCKEXPORT_ROTATION_PERIOD_HOURLY'] = 'Часовая';
+$MESS['AWZ_ALLXLS_SERVICES_IBLOCKEXPORT_ROTATION_PERIOD_WEEKLY'] = 'Недельная';
+$MESS['AWZ_ALLXLS_SERVICES_IBLOCKEXPORT_ROTATION_PERIOD_MONTHLY'] = 'Месячная';

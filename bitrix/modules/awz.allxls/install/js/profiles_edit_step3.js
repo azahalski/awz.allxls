@@ -71,6 +71,8 @@
                 self.fieldsGroups = (response.data && response.data.groups) || [];
                 // ID инфоблока профиля (для создания новых свойств)
                 self.iblockId = parseInt(response.data && response.data.iblock_id, 10) || 0;
+                // ID highload-блока профиля (для создания новых UF-полей)
+                self.hlblockId = parseInt(response.data && response.data.hlblock_id, 10) || 0;
                 if (window.console && console.info) {
                     console.info('[awz.allxls] fields loaded: groups=' + self.fieldsGroups.length);
                 }

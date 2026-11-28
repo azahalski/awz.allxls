@@ -58,25 +58,29 @@
         },
 
         /**
-         * Показ/скрытие полей выбора инфоблока или ORM-сущности
+         * Показ/скрытие полей выбора инфоблока, highload-блока или ORM-сущности
          */
         toggleDestType: function () {
             var sel = document.getElementById('AWZ_ALLXLS_PROFILE_DEST_TYPE');
             if (!sel) return;
             var iblockRow = document.getElementById('awz_allxls_profile_dest_iblock_row');
+            var hlblockRow = document.getElementById('awz_allxls_profile_dest_hlblock_row');
             var ormRow = document.getElementById('awz_allxls_profile_dest_orm_row');
             if (iblockRow) iblockRow.style.display = sel.value === 'iblock' ? '' : 'none';
+            if (hlblockRow) hlblockRow.style.display = sel.value === 'hlblock' ? '' : 'none';
             if (ormRow) ormRow.style.display = sel.value === 'orm' ? '' : 'none';
         },
 
         collect: function () {
             var form = document.getElementById(this.formId);
-            var data = {id: this.id, file_path: '', proxy: '', csv_delimiter: ',', csv_encoding: 'utf8', csv_encoding_custom: '', dest_type: 'iblock', iblock_id: 0, orm_file: ''};
+            var data = {id: this.id, file_path: '', proxy: '', csv_delimiter: ',', csv_encoding: 'utf8', csv_encoding_custom: '', dest_type: 'iblock', iblock_id: 0, hlblock_id: 0, orm_file: ''};
             if (!form) return data;
             var destType = document.getElementById('AWZ_ALLXLS_PROFILE_DEST_TYPE');
             if (destType) data.dest_type = destType.value;
             var iblockSel = document.getElementById('AWZ_ALLXLS_PROFILE_IBLOCK_ID');
             if (iblockSel) data.iblock_id = parseInt(iblockSel.value, 10) || 0;
+            var hlblockSel = document.getElementById('AWZ_ALLXLS_PROFILE_HLBLOCK_ID');
+            if (hlblockSel) data.hlblock_id = parseInt(hlblockSel.value, 10) || 0;
             var ormFile = document.getElementById('AWZ_ALLXLS_PROFILE_ORM_FILE');
             if (ormFile) data.orm_file = BX.util.trim(ormFile.value);
             var input = form.querySelector('[name="FILE_PATH"]');
@@ -209,6 +213,12 @@
                 this.notify(BX.message('AWZ_ALLXLS_PROFILE_DEST_IBLOCK_EMPTY') || 'Выберите инфоблок', 'error');
                 var iblockSel = document.getElementById('AWZ_ALLXLS_PROFILE_IBLOCK_ID');
                 if (iblockSel) iblockSel.focus();
+                return false;
+            }
+            if (data.dest_type === 'hlblock' && !data.hlblock_id) {
+                this.notify(BX.message('AWZ_ALLXLS_PROFILE_DEST_HLBLOCK_EMPTY') || 'Выберите highload-блок', 'error');
+                var hlblockSel = document.getElementById('AWZ_ALLXLS_PROFILE_HLBLOCK_ID');
+                if (hlblockSel) hlblockSel.focus();
                 return false;
             }
             if (data.dest_type === 'orm' && !data.orm_file) {

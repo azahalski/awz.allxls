@@ -1,3 +1,4 @@
+<?php
 $MESS['AWZ_ALLXLS_API_PIMPORT_NO_SHEETS'] = 'В профиле нет активных листов для обработки';
 $MESS['AWZ_ALLXLS_API_PROFILES_NAME_EMPTY'] = 'Не указано название профиля';
 $MESS['AWZ_ALLXLS_API_PROFILES_NOT_FOUND'] = 'Профиль не найден';
@@ -5,6 +6,10 @@ $MESS['AWZ_ALLXLS_API_PROFILES_FILE_EMPTY'] = 'Не указан путь к ф�
 $MESS['AWZ_ALLXLS_API_PROFILES_FILE_INVALID'] = 'Некорректный путь к файлу';
 $MESS['AWZ_ALLXLS_API_PROFILES_DEST_IBLOCK_EMPTY'] = 'Выберите инфоблок';
 $MESS['AWZ_ALLXLS_API_PROFILES_DEST_IBLOCK_NOT_FOUND'] = 'Инфоблок не найден';
+$MESS['AWZ_ALLXLS_API_PROFILES_DEST_HLBLOCK_EMPTY'] = 'Выберите highload-блок';
+$MESS['AWZ_ALLXLS_API_PROFILES_DEST_HLBLOCK_NOT_FOUND'] = 'Highload-блок не найден';
+$MESS['AWZ_ALLXLS_API_PROFILES_HLBLOCK_NO_MODULE'] = 'Модуль highloadblock не установлен';
+$MESS['AWZ_ALLXLS_API_PROFILES_FIELDS_HLBLOCK'] = 'Highload-блок';
 $MESS['AWZ_ALLXLS_API_PROFILES_ORM_FILE_INVALID'] = 'Укажите корректный путь к PHP-файлу ORM-сущности';
 $MESS['AWZ_ALLXLS_API_PROFILES_ORM_FILE_NOT_EXISTS'] = 'Файл ORM-сущности не найден';
 $MESS['AWZ_ALLXLS_API_PROFILES_XML_PATHS_EMPTY'] = 'Не заданы пути до элементов (шаг 2)';
@@ -17,3 +22,5 @@ $MESS['AWZ_ALLXLS_API_PROFILES_EXTERNAL_PARAMS'] = 'Укажите модуль-
 $MESS['AWZ_ALLXLS_API_PROFILES_EXTERNAL_NOT_FOUND'] = 'Профиль стороннего модуля не найден (модуль не отдал данные)';
 $MESS['AWZ_ALLXLS_API_PROFILES_CRON_SCHEDULE_INVALID'] = 'Некорректное crontab-расписание (5 полей: мин час день_месяца месяц день_недели)';
 $MESS['AWZ_ALLXLS_API_PROFILES_CRON_SCHEDULE_EMPTY'] = 'Укажите расписание запуска для включения cron-запуска';
+$MESS['AWZ_ALLXLS_API_PROFILES_COPY_NOT_FOUND'] = '������� �� ������';
+$MESS['AWZ_ALLXLS_API_PROFILES_COPY_DENIED'] = '������������ ���� ��� ����������� �������';

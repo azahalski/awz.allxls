@@ -54,6 +54,10 @@ class Map extends \Bitrix\Main\Engine\Controller {
     {
         $columnsParam = $columns;
         $id = (int)$id;
+        if (!AccessController::can(0, ActionDictionary::ACTION_IMPORT_VIEW)) {
+            $this->addError(new \Bitrix\Main\Error('Доступ запрещен', 'ACCESS_DENIED'));
+            return null;
+        }
         if ($id <= 0) {
             $this->addError(new \Bitrix\Main\Error(
                 Loc::getMessage('AWZ_ALLXLS_API_PROFILES_NOT_FOUND'),

@@ -46,9 +46,12 @@ if(defined('AWZ_ALLXLS_OPT_SYNC_ASSETS') && AWZ_ALLXLS_OPT_SYNC_ASSETS === true)
 
 require($_SERVER["DOCUMENT_ROOT"]."/bitrix/modules/main/include/prolog_admin_after.php");
 
-if ($request->getRequestMethod()==='POST' && AccessController::isEditSettings() && $request->get('Update'))
+if ($request->getRequestMethod()==='POST' && AccessController::isEditSettings()
+    && $request->get('Update') && check_bitrix_sessid())
 {
     Option::set($module_id, "ENABLE_JOURNAL_LOG", $request->get("ENABLE_JOURNAL_LOG")=='Y' ? 'Y' : 'N', "");
+    Option::set($module_id, "JOURNAL_DAYS", (int)$request->get("JOURNAL_DAYS") > 0 ? (int)$request->get("JOURNAL_DAYS") : '0', "");
+    Option::set($module_id, "JOURNAL_FILES_DIR", trim((string)$request->get("JOURNAL_FILES_DIR"), "/ \t\n\r"), "");
 }
 
 $aTabs = array();
@@ -66,6 +69,7 @@ $tabControl->Begin();
 ?>
     <style>.adm-workarea option:checked {background-color: rgb(206, 206, 206);}</style>
     <form method="POST" action="<?=$saveUrl?>" id="FORMACTION">
+        <?=bitrix_sessid_post()?>
         <?
         $tabControl->BeginNextTab();
         Extension::load("ui.alerts");
@@ -88,6 +92,34 @@ $tabControl->Begin();
                 <?$val = Option::get($module_id, "ENABLE_JOURNAL_LOG", "N", "");?>
                 <input type="checkbox" value="Y" name="ENABLE_JOURNAL_LOG" <?if($val=="Y") echo "checked";?> <?if(!AccessController::isEditSettings()) echo "disabled";?>>
                 <div class="adm-info-text"><?=Loc::getMessage('AWZ_ALLXLS_OPT_ENABLE_JOURNAL_LOG_DESC')?></div>
+            </td>
+        </tr>
+
+        <tr>
+            <td style="width:200px;"><?=Loc::getMessage('AWZ_ALLXLS_OPT_JOURNAL_DAYS_TITLE')?></td>
+            <td>
+                <?$val = (int)Option::get($module_id, "JOURNAL_DAYS", "0", "");?>
+                <input type="text" size="5" name="JOURNAL_DAYS" value="<?=intval($val)?>" <?if(!AccessController::isEditSettings()) echo "disabled";?>>
+                <div class="adm-info-text"><?=Loc::getMessage('AWZ_ALLXLS_OPT_JOURNAL_DAYS_DESC')?></div>
+                <div class="ui-alert ui-alert-warning" style="margin-top:5px;">
+                    <span class="ui-alert-message">
+                        <?=Loc::getMessage('AWZ_ALLXLS_OPT_JOURNAL_DAYS_WARN')?>
+                    </span>
+                </div>
+            </td>
+        </tr>
+
+        <tr>
+            <td style="width:200px;"><?=Loc::getMessage('AWZ_ALLXLS_OPT_JOURNAL_FILES_DIR_TITLE')?></td>
+            <td>
+                <?$val = Option::get($module_id, "JOURNAL_FILES_DIR", "", "");?>
+                <input type="text" size="40" name="JOURNAL_FILES_DIR" value="<?=htmlspecialcharsbx($val)?>" <?if(!AccessController::isEditSettings()) echo "disabled";?>>
+                <div class="adm-info-text"><?=Loc::getMessage('AWZ_ALLXLS_OPT_JOURNAL_FILES_DIR_DESC')?></div>
+                <div class="ui-alert ui-alert-warning" style="margin-top:5px;">
+                    <span class="ui-alert-message">
+                        <?=Loc::getMessage('AWZ_ALLXLS_OPT_JOURNAL_FILES_DIR_WARN')?>
+                    </span>
+                </div>
             </td>
         </tr>
 

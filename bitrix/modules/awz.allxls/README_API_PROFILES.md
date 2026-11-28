@@ -479,6 +479,7 @@ ACTION_VALUE = '#COL_PROCESSED_COL2#_#COL_COL3#'
 | `hashUsedColumns` | `Y\|N`, `N` | `HASH_USED_COLUMNS` | `Y` — row-хеш считается только по задействованным колонкам (`INCLUDE=Y` и есть сопоставления); изменения неиспользуемых ячеек файла не вызывают повторный импорт. Item-хеш не зависит от опции |
 | `skipIfNotFound` | `Y\|N`, `N` | `SKIP_IF_NOT_FOUND` | `Y` — если элемент не найден при поиске, строка пропускается (новые элементы не добавляются, оба хеша — с маркером skip) |
 | `systemReplaceDate` | `Y\|N`, `N` | `SYSTEM_REPLACE_DATE` | Обновлять `TIMESTAMP_X` у неизменённых элементов (пропущенных по хешу) — `touchElement` без событий |
+| `systemReplaceDateMode` | `update\|sql`, `update` | `SYSTEM_REPLACE_DATE_MODE` | Способ обновления даты: `update` — старое ядро (события), `sql` — прямой UPDATE `b_iblock_element` (без событий, быстрее) |
 | `systemFacet` | `Y\|N`, `Y` | `SYSTEM_FACET` | Обновлять фасетный индекс (только iblock) |
 | `systemMeta` | `Y\|N`, `Y` | `SYSTEM_META` | Пересчитывать мета-теги (только iblock) |
 | `systemSearchNew` | `Y\|N`, `Y` | `SYSTEM_SEARCH_NEW` | Индексировать новые элементы (`bUpdateSearch` в Add) |

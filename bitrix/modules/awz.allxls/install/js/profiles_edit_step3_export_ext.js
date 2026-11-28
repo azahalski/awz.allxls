@@ -223,6 +223,14 @@
                                         ? settings.CASE : '';
                                     col.DELIMETER = settings.DELIMETER && settings.DELIMETER !== ''
                                         ? settings.DELIMETER : ', ';
+                                    // опции полей разделов: диалог отдает их только
+                                    // для полей разделов (IBLOCK_SECTION* / CATEGORY_PATH)
+                                    if (typeof settings.PATH_DELIMETER !== 'undefined' || typeof settings.SECTION_VALUE !== 'undefined') {
+                                        col.PATH_DELIMETER = settings.PATH_DELIMETER && settings.PATH_DELIMETER !== ''
+                                            ? settings.PATH_DELIMETER : '|';
+                                        col.SECTION_VALUE = ['id', 'code', 'xml_id'].indexOf(settings.SECTION_VALUE) >= 0
+                                            ? settings.SECTION_VALUE : '';
+                                    }
                                     // правила в формате импорта: transform + skip
                                     col.RULES = (settings.RULES || []).filter(function (rule) {
                                         return rule && (rule.TYPE === 'skip' || rule.TYPE === 'transform');

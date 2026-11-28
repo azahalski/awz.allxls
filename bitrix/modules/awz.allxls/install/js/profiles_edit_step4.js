@@ -38,6 +38,7 @@
         this.finishBtnId = options.finishBtnId || 'awz_allxls_profile_process_finish';
         this.nextBtnId = options.nextBtnId || 'awz_allxls_profile_process_next';
         this.saveBtnId = options.saveBtnId || 'awz_allxls_profile_process_save';
+        this.clearHashesBtnId = options.clearHashesBtnId || 'awz_allxls_profile_hashes_clear';
         this.debugId = options.debugId || 'awz_allxls_profile_process_debug';
         this.saveParamsAction = options.saveParamsAction || 'awz:allxls.api.pimport.saveparams';
         this.finishAction = options.finishAction || 'awz:allxls.api.pimport.finish';
@@ -117,6 +118,14 @@
                 BX.bind(saveBtn, 'click', function (e) {
                     BX.PreventDefault(e);
                     self.saveSettings();
+                });
+            }
+            // сброс всех хешей профиля (кнопка на шаге 4)
+            var clearHashesBtn = document.getElementById(this.clearHashesBtnId);
+            if (clearHashesBtn) {
+                BX.bind(clearHashesBtn, 'click', function (e) {
+                    BX.PreventDefault(e);
+                    self.clearHashes();
                 });
             }
             // при загрузке страницы подгружаем сохраненную статистику из SETTINGS['PROCESS']:
@@ -347,6 +356,7 @@
                 hashUsedColumns: this.getOptionValue('awz_allxls_profile_process_hash_used') || 'N',
                 skipIfNotFound: this.getCheckboxValue('awz_allxls_profile_process_skip_not_found') ? 'Y' : 'N',
                 systemReplaceDate: this.getCheckboxValue('awz_allxls_profile_process_sys_replace_date') ? 'Y' : 'N',
+                systemReplaceDateMode: this.getOptionValue('awz_allxls_profile_process_sys_replace_date_mode') || 'update',
                 systemFacet: this.getCheckboxValue('awz_allxls_profile_process_sys_facet') ? 'Y' : 'N',
                 systemMeta: this.getCheckboxValue('awz_allxls_profile_process_sys_meta') ? 'Y' : 'N',
                 systemSearchNew: this.getCheckboxValue('awz_allxls_profile_process_sys_search_new') ? 'Y' : 'N',
@@ -359,7 +369,10 @@
                 finishSetPropValue: (document.getElementById('awz_allxls_profile_process_finish_prop_value') || {}).value || '',
                 systemUpdateOrder: this.getOptionValue('awz_allxls_profile_process_sys_update_order') || 'fields_first',
                 stepByStep: this.getCheckboxValue('awz_allxls_profile_process_step_by_step') ? 'Y' : 'N',
-                requestDelay: parseInt(this.getOptionValue(this.requestDelayId), 10) || 0
+                requestDelay: parseInt(this.getOptionValue(this.requestDelayId), 10) || 0,
+                historyMode: this.getOptionValue('awz_allxls_profile_history_mode') || '',
+                historyDays: parseInt(this.getOptionValue('awz_allxls_profile_history_days'), 10) || 0,
+                historyRuns: parseInt(this.getOptionValue('awz_allxls_profile_history_runs'), 10) || 0
             };
         },
 
@@ -392,6 +405,31 @@
             }, function (response) {
                 self.setStatus(self.errorMessage(response, BX.message('AWZ_ALLXLS_PROFILE_PROCESS_ERROR')), true);
             });
+        },
+
+        /**
+         * Сброс всех хешей профиля (шаг 4): повторный импорт обработает
+         * все строки заново. Требует подтверждения.
+         */
+        clearHashes: function () {
+            var self = this;
+            var doClear = function () {
+                BX.ajax.runAction('awz:allxls.api.profiles.clearhashes', {
+                    data: {id: self.id}
+                }).then(function () {
+                    self.setStatus(BX.message('AWZ_ALLXLS_PROFILE_HASHES_CLEAR_OK'));
+                }, function (response) {
+                    self.setStatus(self.errorMessage(response, BX.message('AWZ_ALLXLS_PROFILE_HASHES_CLEAR_ERROR')), true);
+                });
+            };
+            if (typeof BX.UI.Dialogs !== 'undefined' && BX.UI.Dialogs.MessageBox) {
+                BX.UI.Dialogs.MessageBox.confirm(
+                    BX.message('AWZ_ALLXLS_PROFILE_HASHES_CLEAR_CONFIRM'),
+                    function () { doClear(); }
+                );
+            } else if (window.confirm(BX.message('AWZ_ALLXLS_PROFILE_HASHES_CLEAR_CONFIRM'))) {
+                doClear();
+            }
         },
 
         /**
@@ -826,7 +864,24 @@
                     if (cols[c.key] && cols[c.key].length) {
                         cols[c.key].forEach(function (f) {
                             if (finalHtml) finalHtml += '; ';
-                            finalHtml += esc(String(f.field)) + ' = ' + esc(String(f.value));
+                            var steps = f.history || [];
+                            if (steps.length > 1) {
+                                // значение формировалось по этапам (несколько записей
+                                // поля правилами разных колонок) — показываем цепочку
+                                var chain = [];
+                                steps.forEach(function (st) {
+                                    var step = '<b>' + esc(String(st.value !== undefined ? st.value : '')) + '</b>';
+                                    if (st.col) step += ' <span style="color:#8a8a8a;">(' + esc(String(st.col)) + ')</span>';
+                                    chain.push(step);
+                                });
+                                finalHtml += esc(String(f.field)) + ':<br>' + chain.join(' <span style="color:#8a8a8a;">&rarr;</span> ');
+                            } else {
+                                finalHtml += esc(String(f.field)) + ' = ' + esc(String(f.value));
+                            }
+                            if (f.unset) {
+                                finalHtml += ' <span style="color:#d9534f;">('
+                                    + esc(BX.message('AWZ_ALLXLS_PROFILE_PROCESS_DEBUG_UNSET')) + ')</span>';
+                            }
                         });
                     } else if (debug.skip_rule) {
                         finalHtml = '<span style="color:#d9534f;">'

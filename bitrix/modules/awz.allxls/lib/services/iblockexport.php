@@ -2,8 +2,10 @@
 namespace Awz\Allxls\Services;
 
 use Bitrix\Main\Loader;
+use Bitrix\Main\Localization\Loc;
 
 use Awz\Allxls\Helper\ProfilesHelper;
+use Awz\Allxls\Logger;
 
 /**
  * Сервис-источник экспорта: элементы инфоблока.
@@ -19,10 +21,197 @@ class iblockexport implements ExportBase
      */
     public function getFields(string $entityId): array
     {
-        return ProfilesHelper::getFieldGroups(
-            ['SETTINGS' => ['IBLOCK_ID' => (int)$entityId, 'DEST_TYPE' => 'iblock']],
-            (int)$entityId
-        );
+        // список полей экспорта формирует сам сервис (не общий хелпер):
+        // группы полей инфоблока — поля элемента + свойства + цены/каталог
+        return $this->buildFieldGroups((int)$entityId);
+    }
+
+    /**
+     * Группы полей инфоблока: поля элемента (включая виртуальные поля
+     * разделов), свойства инфоблока поддерживаемых типов, цены и
+     * каталожные поля (модуль catalog). Используется и импортным
+     * мастером (ProfilesHelper::getFieldGroups делегирует сюда).
+     *
+     * @param int $iblockId ID инфоблока
+     * @return array
+     */
+    public function buildFieldGroups(int $iblockId): array
+    {
+        $groups = [];
+        if ($iblockId <= 0 || !Loader::includeModule('iblock')) {
+            return $groups;
+        }
+
+        // базовые поля элемента
+        $groups[] = [
+            'NAME' => Loc::getMessage('AWZ_ALLXLS_SERVICES_IBLOCKEXPORT_FIELDS_BASE') ?: 'Поля',
+            'ITEMS' => [
+                ['ID' => 'ID', 'NAME' => 'Идентификатор'],
+                ['ID' => 'XML_ID', 'NAME' => 'Внешний код'],
+                ['ID' => 'NAME', 'NAME' => 'Название'],
+                ['ID' => 'ACTIVE', 'NAME' => 'Активность'],
+                ['ID' => 'CODE', 'NAME' => 'Символьный код'],
+                ['ID' => 'SORT', 'NAME' => 'Сортировка'],
+                ['ID' => 'PREVIEW_TEXT', 'NAME' => 'Описание для анонса'],
+                ['ID' => 'PREVIEW_TEXT_TYPE', 'NAME' => 'Тип описания для анонса (text/html)'],
+                ['ID' => 'DETAIL_TEXT', 'NAME' => 'Детальное описание'],
+                ['ID' => 'DETAIL_TEXT_TYPE', 'NAME' => 'Тип детального описания (text/html)'],
+                ['ID' => 'IBLOCK_SECTION', 'NAME' => 'Раздел'],
+                ['ID' => 'IBLOCK_SECTION_PARENT', 'NAME' => 'Родительский раздел'],
+                ['ID' => 'CATEGORY_PATH', 'NAME' => 'Путь разделов из categoryId (category_path)'],
+                ['ID' => 'PREVIEW_PICTURE', 'NAME' => 'Картинка анонса'],
+                ['ID' => 'DETAIL_PICTURE', 'NAME' => 'Детальная картинка']
+            ],
+        ];
+
+        $props = [];
+
+        // Получаем свойства инфоблока через ORM-класс PropertyTable (D7)
+        $propertyIterator = \Bitrix\Iblock\PropertyTable::getList([
+            'select' => ['*'],
+            'filter' => [
+                '=IBLOCK_ID' => $iblockId,
+                '=ACTIVE' => 'Y',
+            ],
+            'order' => ['SORT' => 'ASC', 'ID' => 'ASC']
+        ]);
+
+        while ($prop = $propertyIterator->fetch()) {
+
+            if(!in_array($prop['PROPERTY_TYPE'], [
+                \Bitrix\Iblock\PropertyTable::TYPE_STRING, \Bitrix\Iblock\PropertyTable::TYPE_NUMBER,
+                \Bitrix\Iblock\PropertyTable::TYPE_LIST, \Bitrix\Iblock\PropertyTable::CHECKBOX,
+                \Bitrix\Iblock\PropertyTable::LISTBOX, \Bitrix\Iblock\PropertyTable::TYPE_ELEMENT,
+                \Bitrix\Iblock\PropertyTable::TYPE_SECTION, \Bitrix\Iblock\PropertyTable::TYPE_FILE
+            ])){
+                continue;
+            }
+
+            if ($prop['CODE']) {
+                $prop['ORIGINAL_ID'] = $prop['ID'];
+                $prop['ID'] = 'PROPERTY_' . $prop['CODE'];
+                $prop['NAME'] = $prop['PROPERTY_TYPE'].': '.$prop['NAME'] . ' [' . $prop['CODE'] . ']';
+            }
+
+            $props[] = $prop;
+        }
+        if ($props) {
+            $groups[] = [
+                'NAME' => Loc::getMessage('AWZ_ALLXLS_SERVICES_IBLOCKEXPORT_FIELDS_PROPS') ?: 'Свойства',
+                'ITEMS' => $props,
+            ];
+        }
+
+        // цены торгового каталога: типы цен берутся с системы (модуль catalog)
+        if (Loader::includeModule('catalog')) {
+            $priceItems = [];
+            $priceIterator = \CCatalogGroup::GetList(
+                ['SORT' => 'ASC', 'ID' => 'ASC'],
+                [],
+                false,
+                false,
+                ['ID', 'NAME', 'NAME_LANG', 'SORT']
+            );
+            while ($priceType = $priceIterator->Fetch()) {
+                $priceTypeId = (int)$priceType['ID'];
+                $name = (string)($priceType['NAME_LANG'] ?? '') !== ''
+                    ? (string)$priceType['NAME_LANG']
+                    : (string)$priceType['NAME'];
+                $title = 'Цена: ' . $name . ' [' . $priceTypeId . ']';
+                $priceItems[] = [
+                    'ID' => 'CATALOG_PRICE_' . $priceTypeId,
+                    'NAME' => $title,
+                ];
+                // валюта цены (обязательна для \CPrice; если не задана —
+                // берется базовая валюта модуля торгового каталога)
+                $priceItems[] = [
+                    'ID' => 'CATALOG_PRICE_' . $priceTypeId . '_CURRENCY',
+                    'NAME' => 'Валюта ' . $title,
+                ];
+            }
+            if ($priceItems) {
+                $groups[] = [
+                    'NAME' => Loc::getMessage('AWZ_ALLXLS_SERVICES_IBLOCKEXPORT_FIELDS_PRICES') ?: 'Цены',
+                    'ITEMS' => $priceItems,
+                ];
+            }
+
+            // каталожные поля товара (b_catalog_product)
+            $catalogItems = [];
+            foreach ([
+                'WEIGHT' => 'Вес',
+                'WIDTH' => 'Ширина',
+                'LENGTH' => 'Длина',
+                'HEIGHT' => 'Высота',
+                'QUANTITY' => 'Остаток',
+                'QUANTITY_RESERVED' => 'Зарезервированный остаток',
+                'MEASURE' => 'Единица измерения',
+                'VAT_ID' => 'Ставка НДС',
+                'VAT_INCLUDED' => 'НДС включен в цену (Y/N)',
+                'CAN_BUY_ZERO' => 'Разрешить покупку при нуле (Y/N)',
+                'NEGATIVE_AMOUNT_TRACE' => 'Разрешить отрицательный остаток (Y/N)',
+                'QUANTITY_TRACE' => 'Включен количественный учет (Y/N)',
+                'PURCHASING_PRICE' => 'Закупочная цена',
+                'PURCHASING_CURRENCY' => 'Валюта закупочной цены',
+            ] as $fieldCode => $fieldTitle) {
+                $catalogItems[] = [
+                    'ID' => 'CATALOG_' . $fieldCode,
+                    'NAME' => 'Каталог: ' . $fieldTitle,
+                ];
+            }
+            $groups[] = [
+                'NAME' => Loc::getMessage('AWZ_ALLXLS_SERVICES_IBLOCKEXPORT_FIELDS_CATALOG') ?: 'Каталог',
+                'ITEMS' => $catalogItems,
+            ];
+
+            // UF-поля товара (b_catalog_product), например UF_PRODUCT_GROUP
+            $ufItems = [];
+            $ufIterator = \CUserTypeEntity::GetList(
+                [],
+                ['ENTITY_ID' => 'PRODUCT']
+            );
+            while ($uf = $ufIterator->Fetch()) {
+                if (!$uf['FIELD_NAME']) continue;
+                $title = (string)($uf['EDIT_FORM_LABEL'] ?? '') !== ''
+                    ? $uf['EDIT_FORM_LABEL']
+                    : $uf['FIELD_NAME'];
+                $ufItems[] = [
+                    'ID' => 'CATALOG_' . $uf['FIELD_NAME'],
+                    'NAME' => 'Каталог: ' . $title . ' [' . $uf['FIELD_NAME'] . ']',
+                ];
+            }
+            if ($ufItems) {
+                $groups[] = [
+                    'NAME' => Loc::getMessage('AWZ_ALLXLS_SERVICES_IBLOCKEXPORT_FIELDS_CATALOG_UF') ?: 'Каталог (UF-поля)',
+                    'ITEMS' => $ufItems,
+                ];
+            }
+
+            // остатки по конкретным складам (b_catalog_store_product):
+            // CATALOG_STORE_<ID> — целевой остаток на складе
+            $storeItems = [];
+            foreach (ProfilesHelper::getStores() as $store) {
+                $storeTitle = trim((string)($store['TITLE'] ?? ''));
+                if ($storeTitle === '') {
+                    $storeTitle = trim((string)($store['CODE'] ?? ''));
+                }
+                if ($storeTitle === '') {
+                    $storeTitle = (string)$store['ID'];
+                }
+                $storeItems[] = [
+                    'ID' => 'CATALOG_STORE_' . (int)$store['ID'],
+                    'NAME' => 'Остаток на складе: ' . $storeTitle . ' [' . (int)$store['ID'] . ']',
+                ];
+            }
+            if ($storeItems) {
+                $groups[] = [
+                    'NAME' => Loc::getMessage('AWZ_ALLXLS_SERVICES_IBLOCKEXPORT_FIELDS_STORES') ?: 'Склады',
+                    'ITEMS' => $storeItems,
+                ];
+            }
+        }
+
+        return $groups;
     }
 
     /**
@@ -48,18 +237,46 @@ class iblockexport implements ExportBase
     public function getElements(string $entityId, $lastId, int $limit, array $select, array $filter = []): array
     {
         if (!Loader::includeModule('iblock') || $limit <= 0) {
+            Logger::debug('iblockexport.getElements: skip (module or limit)', ['limit' => $limit]);
             return [];
         }
         $filter = $this->prepareFilter((int)$entityId, $filter, $lastId);
+        Logger::debug('iblockexport.getElements: start', [
+            'iblock' => (int)$entityId, 'lastId' => $lastId, 'limit' => $limit,
+            'select' => $select, 'filter' => $filter,
+        ]);
+
+        // виртуальные поля разделов (IBLOCK_SECTION / IBLOCK_SECTION_PARENT /
+        // CATEGORY_PATH) не являются колонками b_iblock_element — в SQL-выборку
+        // подставляем IBLOCK_SECTION_ID, значения досчитываем после выборки
+        $sectionFields = array_intersect(
+            $select,
+            ['IBLOCK_SECTION', 'IBLOCK_SECTION_PARENT', 'CATEGORY_PATH']
+        );
+        $needSections = !empty($sectionFields);
+        if ($needSections) {
+            $this->loadSections((int)$entityId);
+            $select = array_values(array_diff($select, $sectionFields));
+            if (!in_array('IBLOCK_SECTION_ID', $select, true)) {
+                $select[] = 'IBLOCK_SECTION_ID';
+            }
+        }
 
         $rows = [];
-        $res = \CIBlockElement::GetList(
-            ['ID' => 'ASC'],
-            $filter,
-            false,
-            ['nTopCount' => $limit],
-            $select
-        );
+        try {
+            $res = \CIBlockElement::GetList(
+                ['ID' => 'ASC'],
+                $filter,
+                false,
+                ['nTopCount' => $limit],
+                $select
+            );
+        } catch (\Throwable $e) {
+            Logger::error('iblockexport.getElements: GetList failed', [
+                'error' => $e->getMessage(), 'select' => $select, 'filter' => $filter,
+            ]);
+            throw $e;
+        }
         while ($ob = $res->GetNextElement()) {
             $fields = $ob->GetFields();
             $fields['PREVIEW_PICTURE'] = $fields['PREVIEW_PICTURE'] ? \CFile::GetPath($fields['PREVIEW_PICTURE']) : '';
@@ -78,9 +295,446 @@ class iblockexport implements ExportBase
                 }
                 $fields['PROPERTY_'.($prop['CODE'] ? $prop['CODE'] : $prop['ID'])] = $prop['VALUE'];
             }
+            if ($needSections) {
+                $sectionId = (int)($fields['IBLOCK_SECTION_ID'] ?? 0);
+                try {
+                    // множественность разделов: все разделы элемента
+                    // (b_iblock_section_element), основной — первый.
+                    // В записи храним ID разделов — конкретное значение
+                    // (название/ID/код/внешний код) и разделитель пути
+                    // резолвятся в extractFieldValue по опциям колонки
+                    $elementSections = $this->getElementSections((int)$fields['ID']);
+                    if (!$elementSections && $sectionId > 0) $elementSections = [$sectionId];
+                    $fields['IBLOCK_SECTION'] = $elementSections;
+                    $parent = (int)((self::$sectionsCache[$sectionId]['PARENT'] ?? 0));
+                    $fields['IBLOCK_SECTION_PARENT'] = ($parent > 0) ? $parent : '';
+                    $fields['CATEGORY_PATH'] = $elementSections;
+                } catch (\Throwable $e) {
+                    // сбой расчета разделов не должен валить весь экспорт
+                    Logger::error('iblockexport.getElements: section resolve failed', [
+                        'element' => (int)($fields['ID'] ?? 0), 'error' => $e->getMessage(),
+                    ]);
+                    $fields['IBLOCK_SECTION'] = '';
+                    $fields['IBLOCK_SECTION_PARENT'] = '';
+                    $fields['CATEGORY_PATH'] = '';
+                }
+            }
             $rows[] = $fields;
         }
+        Logger::debug('iblockexport.getElements: done', ['rows' => count($rows)]);
         return $rows;
+    }
+
+    /** @var array|null кеш разделов инфоблока: ID => [ID, NAME, IBLOCK_SECTION_ID] */
+    protected static ?array $sectionsCache = null;
+    /** @var int инфоблок, для которого собран кеш разделов */
+    protected static int $sectionsCacheIblock = 0;
+
+    /** @var array кеш всех разделов элементов: ID элемента => [ID раздела, ...] */
+    protected static array $elementSectionsCache = [];
+
+    /**
+     * Все разделы элемента (множественная привязка, GetElementGroups).
+     *
+     * @param int $elementId ID элемента
+     * @return int[] ID разделов (основной раздел — первый)
+     */
+    protected function getElementSections(int $elementId): array
+    {
+        if (isset(self::$elementSectionsCache[$elementId])) {
+            return self::$elementSectionsCache[$elementId];
+        }
+        // прямая выборка связок из b_iblock_section_element (без API-фильтров
+        // активности, которые отсекают привязки к неактивным разделам)
+        try {
+            $ids = [];
+            $res = \Bitrix\Iblock\SectionElementTable::getList([
+                'select' => ['IBLOCK_SECTION_ID'],
+                'filter' => ['=IBLOCK_ELEMENT_ID' => $elementId],
+                'order' => ['ADDITIONAL_PROPERTY_ID' => 'ASC', 'IBLOCK_SECTION_ID' => 'ASC'],
+            ]);
+            while ($row = $res->fetch()) {
+                $sid = (int)$row['IBLOCK_SECTION_ID'];
+                if ($sid > 0 && !in_array($sid, $ids, true)) {
+                    $ids[] = $sid;
+                }
+            }
+            return self::$elementSectionsCache[$elementId] = $ids;
+        } catch (\Throwable $e) {
+            return self::$elementSectionsCache[$elementId] = [];
+        }
+    }
+
+    /**
+     * Загрузка всех разделов инфоблока в кеш (ID => [NAME, IBLOCK_SECTION_ID]).
+     */
+    protected function loadSections(int $iblockId): array
+    {
+        if (self::$sectionsCache !== null && self::$sectionsCacheIblock === $iblockId) {
+            return self::$sectionsCache;
+        }
+        self::$sectionsCache = [];
+        self::$sectionsCacheIblock = $iblockId;
+        try {
+            $res = \CIBlockSection::GetList(
+                [],
+                ['IBLOCK_ID' => $iblockId],
+                false,
+                ['ID', 'NAME', 'IBLOCK_SECTION_ID', 'CODE', 'XML_ID']
+            );
+            while ($row = $res->Fetch()) {
+                self::$sectionsCache[(int)$row['ID']] = [
+                    'NAME' => (string)$row['NAME'],
+                    'PARENT' => (int)$row['IBLOCK_SECTION_ID'],
+                    'CODE' => (string)$row['CODE'],
+                    'XML_ID' => (string)$row['XML_ID'],
+                ];
+            }
+        } catch (\Throwable $e) {
+            Logger::error('iblockexport.loadSections: failed', [
+                'iblock' => $iblockId, 'error' => $e->getMessage(),
+            ]);
+        }
+        Logger::debug('iblockexport.loadSections: done', [
+            'iblock' => $iblockId, 'sections' => count(self::$sectionsCache),
+        ]);
+        return self::$sectionsCache;
+    }
+
+    /**
+     * Значение раздела по типу из опций колонки ('' — название, id, code, xml_id).
+     */
+    protected function getSectionValue(int $sectionId, string $valueType): string
+    {
+        if ($sectionId <= 0) return '';
+        if ($valueType === 'id') return (string)$sectionId;
+        $cache = self::$sectionsCache ?? [];
+        if (!isset($cache[$sectionId])) return '';
+        switch ($valueType) {
+            case 'code':
+                return (string)$cache[$sectionId]['CODE'];
+            case 'xml_id':
+                return (string)$cache[$sectionId]['XML_ID'];
+            default:
+                return (string)$cache[$sectionId]['NAME'];
+        }
+    }
+
+    /**
+     * Путь раздела от корня к разделу (значения по типу из опций колонки,
+     * разделитель пути — из опций колонки).
+     */
+    protected function getSectionPath(int $sectionId, string $valueType = '', string $pathDelim = '|'): string
+    {
+        if ($sectionId <= 0) return '';
+        $cache = self::$sectionsCache ?? [];
+        if (!isset($cache[$sectionId])) return '';
+        $values = [];
+        $current = $sectionId;
+        $depth = 0;
+        while ($current > 0 && isset($cache[$current]) && $depth < 50) {
+            $depth++;
+            $values[] = $this->getSectionValue($current, $valueType);
+            $parent = $cache[$current]['PARENT'];
+            if ($parent <= 0 || !isset($cache[$parent])) break;
+            $current = $parent;
+        }
+        return implode($pathDelim, array_reverse($values));
+    }
+
+    /**
+     * HTML блока «Обработчик завершения экспорта» (этап 4 экспорта).
+     * Список полей и опций экспорта определяется самим сервисом-источником
+     * (как getFields). Сейчас — информация об обработчике завершения
+     * (событие onAwzAllxlsExportFinish), опции ротации выгрузок
+     * (резервное копирование, rotateFinalFile) и список уже созданных
+     * копий (ссылки с ?t=<mtime> — против кеша браузера).
+     *
+     * @param array $settings настройки профиля
+     * @return string HTML (пустая строка — блок не показывается)
+     */
+    public function getFinishOptionsHtml(array $settings): string
+    {
+        $info = '<div class="ui-alert ui-alert-info" style="margin-bottom:14px;">'
+            .'<span class="ui-alert-message">'
+            .htmlspecialcharsbx(Loc::getMessage('AWZ_ALLXLS_SERVICES_IBLOCKEXPORT_FINISH_INFO')
+                ?: 'Обработчик завершения подключен. По окончании экспорта срабатывает событие onAwzAllxlsExportFinish '
+                    .'(модуль awz.allxls) — дополнительные действия сейчас не заданы.')
+            .'</span>'
+        .'</div>';
+
+        // --- ротация выгрузок (резервное копирование) ---
+        $on = (string)($settings['EXPORT_ROTATION'] ?? 'N') === 'Y';
+        $monthly = max(0, (int)($settings['EXPORT_ROTATION_MONTHLY'] ?? 1));
+        $weekly = max(0, (int)($settings['EXPORT_ROTATION_WEEKLY'] ?? 4));
+        $daily = max(0, (int)($settings['EXPORT_ROTATION_DAILY'] ?? 3));
+        $hourly = max(0, (int)($settings['EXPORT_ROTATION_HOURLY'] ?? 12));
+        $html = $info
+            .'<div class="awz-opt-row">'
+                .'<span class="awz-opt-row__label awz-allxls-switch__label">'
+                    .htmlspecialcharsbx(Loc::getMessage('AWZ_ALLXLS_SERVICES_IBLOCKEXPORT_ROTATION_ON')
+                        ?: 'Ротация выгрузок (резервное копирование)').'<span class="awz-help" tabindex="0">'
+                        .'<span class="awz-help__popup">'
+                        .htmlspecialcharsbx(Loc::getMessage('AWZ_ALLXLS_SERVICES_IBLOCKEXPORT_ROTATION_HELP')
+                            ?: 'По окончании экспорта финальный файл копируется в архивные слоты: ежедневные, недельные и месячные копии хранятся по одному файлу на слот (карусель). Копии лежат в отдельном каталоге со случайным секретом (/upload/.awz.allxls.rotation/<hash>/...), не подбираемым по ID профиля.')
+                        .'</span>?</span>'
+                    .'</span>'
+                .'<div class="awz-opt-row__control">'
+                    .'<label class="awz-switch">'
+                        .'<input type="checkbox" id="awz_allxls_export_rotation_on"'.($on ? ' checked' : '')
+                        .' onchange="var b=document.getElementById(\'awz_allxls_export_rotation_params\'); if(b){b.style.display=this.checked?\'\':\'none\';}">'
+                        .'<span></span>'
+                    .'</label>'
+                .'</div>'
+            .'</div>'
+            .'<div id="awz_allxls_export_rotation_params" style="'.($on ? '' : 'display:none;').'">'
+                .'<div class="awz-opt-row">'
+                    .'<span class="awz-opt-row__label">'
+                        .htmlspecialcharsbx(Loc::getMessage('AWZ_ALLXLS_SERVICES_IBLOCKEXPORT_ROTATION_MONTHLY') ?: 'Месячных копий')
+                    .'</span>'
+                    .'<div class="awz-opt-row__control">'
+                        .'<input type="number" min="0" max="12" id="awz_allxls_export_rotation_monthly" value="'.$monthly.'" style="width:80px;">'
+                    .'</div>'
+                .'</div>'
+                .'<div class="awz-opt-row">'
+                    .'<span class="awz-opt-row__label">'
+                        .htmlspecialcharsbx(Loc::getMessage('AWZ_ALLXLS_SERVICES_IBLOCKEXPORT_ROTATION_WEEKLY') ?: 'Недельных копий')
+                    .'</span>'
+                    .'<div class="awz-opt-row__control">'
+                        .'<input type="number" min="0" max="26" id="awz_allxls_export_rotation_weekly" value="'.$weekly.'" style="width:80px;">'
+                    .'</div>'
+                .'</div>'
+                .'<div class="awz-opt-row">'
+                    .'<span class="awz-opt-row__label">'
+                        .htmlspecialcharsbx(Loc::getMessage('AWZ_ALLXLS_SERVICES_IBLOCKEXPORT_ROTATION_DAILY') ?: 'Ежедневных копий')
+                    .'</span>'
+                    .'<div class="awz-opt-row__control">'
+                        .'<input type="number" min="0" max="31" id="awz_allxls_export_rotation_daily" value="'.$daily.'" style="width:80px;">'
+                    .'</div>'
+                .'</div>'
+                .'<div class="awz-opt-row">'
+                    .'<span class="awz-opt-row__label">'
+                        .htmlspecialcharsbx(Loc::getMessage('AWZ_ALLXLS_SERVICES_IBLOCKEXPORT_ROTATION_HOURLY') ?: 'Часовых копий')
+                    .'</span>'
+                    .'<div class="awz-opt-row__control">'
+                        .'<input type="number" min="0" max="48" id="awz_allxls_export_rotation_hourly" value="'.$hourly.'" style="width:80px;">'
+                    .'</div>'
+                .'</div>'
+            .'</div>'
+            // кнопка вне блока параметров — видна при выключенной ротации,
+            // стиль как у кнопки «Сохранить настройки» основного блока
+            .'<div style="margin-top:14px;">'
+                .'<button type="button" class="awz-allxls-btn awz-allxls-btn--ghost" id="awz_allxls_export_rotation_save"'
+                .' onclick="var b=document.getElementById(\'awz_allxls_profile_process_save\'); if(b){b.click();}"'
+                .' title="'.htmlspecialcharsbx(Loc::getMessage('AWZ_ALLXLS_SERVICES_IBLOCKEXPORT_ROTATION_SAVE_TITLE') ?: 'Сохранить настройки ротации в профиль').'">'
+                .htmlspecialcharsbx(Loc::getMessage('AWZ_ALLXLS_SERVICES_IBLOCKEXPORT_ROTATION_SAVE') ?: 'Сохранить')
+                .'</button>'
+            .'</div>';
+
+        // --- список уже созданных копий (ссылки с ?t=<mtime> — против кеша) ---
+        $files = $this->getRotationFiles($settings);
+        if ($files) {
+            $labels = [
+                'hourly' => Loc::getMessage('AWZ_ALLXLS_SERVICES_IBLOCKEXPORT_ROTATION_PERIOD_HOURLY') ?: 'Часовая',
+                'daily' => Loc::getMessage('AWZ_ALLXLS_SERVICES_IBLOCKEXPORT_ROTATION_PERIOD_DAILY') ?: 'Ежедневная',
+                'weekly' => Loc::getMessage('AWZ_ALLXLS_SERVICES_IBLOCKEXPORT_ROTATION_PERIOD_WEEKLY') ?: 'Недельная',
+                'monthly' => Loc::getMessage('AWZ_ALLXLS_SERVICES_IBLOCKEXPORT_ROTATION_PERIOD_MONTHLY') ?: 'Месячная',
+            ];
+            $docRoot = \Bitrix\Main\Application::getDocumentRoot();
+            $listHtml = '';
+            foreach ($files as $file) {
+                $mtime = (int)$file['mtime'];
+                $listHtml .= '<tr>'
+                    .'<td style="padding:2px 10px 2px 0;">'.htmlspecialcharsbx($labels[$file['period']] ?? $file['period']).'</td>'
+                    .'<td style="padding:2px 10px 2px 0;">s'.(int)$file['slot'].'</td>'
+                    .'<td style="padding:2px 10px 2px 0;">'.htmlspecialcharsbx(date('d.m.Y H:i', $mtime)).'</td>'
+                    .'<td style="padding:2px 10px 2px 0;">'.number_format($file['size'] / 1024, 1).' Кб</td>'
+                    .'<td style="padding:2px 10px 2px 0;">'
+                        .'<a href="'.htmlspecialcharsbx(mb_substr($file['path'], mb_strlen($docRoot))).'?t='.$mtime.'" target="_blank">'
+                        .htmlspecialcharsbx($file['name'])
+                        .'</a>'
+                    .'</td>'
+                .'</tr>';
+            }
+            $html .= '<div style="margin-top:14px;">'
+                .'<b>'.htmlspecialcharsbx(Loc::getMessage('AWZ_ALLXLS_SERVICES_IBLOCKEXPORT_ROTATION_LIST') ?: 'Доступные резервные копии').'</b>'
+                .'<table style="margin-top:6px;font-size:12px;">'
+                    .'<tr>'
+                        .'<th style="text-align:left;padding:2px 10px 2px 0;">Период</th>'
+                        .'<th style="text-align:left;padding:2px 10px 2px 0;">Слот</th>'
+                        .'<th style="text-align:left;padding:2px 10px 2px 0;">Дата</th>'
+                        .'<th style="text-align:left;padding:2px 10px 2px 0;">Размер</th>'
+                        .'<th style="text-align:left;padding:2px 10px 2px 0;">Файл</th>'
+                    .'</tr>'
+                    .$listHtml
+                .'</table>'
+            .'</div>';
+        } elseif ($on) {
+            $html .= '<div class="ui-alert ui-alert-warning" style="margin-top:14px;">'
+                .'<span class="ui-alert-message">'
+                .htmlspecialcharsbx(Loc::getMessage('AWZ_ALLXLS_SERVICES_IBLOCKEXPORT_ROTATION_LIST_EMPTY')
+                    ?: 'Резервных копий пока нет — они появятся после завершения экспорта.')
+                .'</span>'
+            .'</div>';
+        }
+        return $html;
+    }
+
+    /**
+     * Каталог ротации для профиля: /upload/.awz.allxls.rotation/<md5(secret)>/.
+     * Каталог не подбирается по ID профиля — имя папки строится из случайного
+     * секрета EXPORT_ROTATION_SECRET (генерируется при первой ротации и
+     * хранится в настройках профиля). Точка в начале — скрытый каталог,
+     * дополнительно в него кладется .htaccess (deny — для Apache;
+     * при nginx файлы всё равно доступны по точному URL).
+     *
+     * @param array $settings настройки профиля (с EXPORT_ROTATION_SECRET)
+     * @return string|null абсолютный путь каталога (null — секрета нет)
+     */
+    protected function getRotationDir(array $settings): ?string
+    {
+        $secret = (string)($settings['EXPORT_ROTATION_SECRET'] ?? '');
+        if ($secret === '') return null;
+        return \Bitrix\Main\Application::getDocumentRoot()
+            .'/upload/.awz.allxls.rotation/'.md5('awz.allxls|rotation|'.$secret);
+    }
+
+    /**
+     * Список существующих резервных копий (для UI этапа 4).
+     *
+     * @param array $settings настройки профиля
+     * @return array [['period','slot','name','path','size','mtime'], ...]
+     */
+    public function getRotationFiles(array $settings): array
+    {
+        $dir = $this->getRotationDir($settings);
+        if ($dir === null || !is_dir($dir)) return [];
+        $counts = [
+            'hourly' => max(0, (int)($settings['EXPORT_ROTATION_HOURLY'] ?? 12)),
+            'daily' => max(0, (int)($settings['EXPORT_ROTATION_DAILY'] ?? 3)),
+            'weekly' => max(0, (int)($settings['EXPORT_ROTATION_WEEKLY'] ?? 4)),
+            'monthly' => max(0, (int)($settings['EXPORT_ROTATION_MONTHLY'] ?? 1)),
+        ];
+        $files = [];
+        foreach ($counts as $period => $count) {
+            for ($slot = 0; $slot < $count; $slot++) {
+                $slotDir = $dir.'/'.$period.'/s'.$slot;
+                if (!is_dir($slotDir)) continue;
+                foreach (['csv', 'xlsx', 'xls', 'json', 'xml', 'yml'] as $ext) {
+                    // имена файлов — export_<период>_s<слот>.<ext>
+                    foreach (glob($slotDir.'/*.'.$ext) ?: [] as $path) {
+                        if (!is_file($path)) continue;
+                        $files[] = [
+                            'period' => $period,
+                            'slot' => $slot,
+                            'name' => basename($path),
+                            'path' => $path,
+                            'size' => filesize($path),
+                            'mtime' => filemtime($path),
+                        ];
+                    }
+                }
+            }
+        }
+        usort($files, fn(array $a, array $b) => strcmp(
+            $a['period'].$a['slot'], $b['period'].$b['slot']
+        ));
+        return $files;
+    }
+
+    /**
+     * Секрет ротации профиля: при первом запуске генерируется случайный
+     * и ДОБАВЛЯЕТСЯ В НАСТРОЙКИ (по ссылке) — сохраняется в профиль
+     * вместе с состоянием экспорта.
+     */
+    protected function ensureRotationSecret(array &$settings): string
+    {
+        $secret = (string)($settings['EXPORT_ROTATION_SECRET'] ?? '');
+        if ($secret === '') {
+            $secret = bin2hex(random_bytes(16));
+            $settings['EXPORT_ROTATION_SECRET'] = $secret;
+        }
+        return $secret;
+    }
+
+    /**
+     * Ротация выгрузок (резервное копирование) по окончании экспорта:
+     * финальный файл копируется в архивные слоты
+     * /upload/.awz.allxls.rotation/<md5(секрет)>/{daily|weekly|monthly}/s<N>/
+     * — каталог не подбирается по ID профиля (случайный секрет из
+     * настроек). Слот = номер периода % количество копий (карусель:
+     * каждый следующий день/неделя/месяц пишется в следующий слот,
+     * в каждом слоте — файл за свой период). Количество копий — из
+     * настроек: EXPORT_ROTATION_DAILY/WEEKLY/MONTHLY (умолч. 3/4/1),
+     * включатель — EXPORT_ROTATION ('Y'/'N'). Имя файла —
+     * export_<период>_s<слот>.<ext> (без ID профиля).
+     *
+     * @param int    $profileId   ID профиля (для лога)
+     * @param string $finalAbsPath абсолютный путь финального файла выгрузки
+     * @param array  $settings     настройки профиля (по ссылке: секрет
+     *                             добавляется в SETTINGS при первом запуске)
+     * @return array ['rotated' => [период => путь], ...]
+     */
+    public function rotateFinalFile(int $profileId, string $finalAbsPath, array &$settings): array
+    {
+        if ((string)($settings['EXPORT_ROTATION'] ?? 'N') !== 'Y') return [];
+        if (!is_file($finalAbsPath)) return [];
+        $docRoot = \Bitrix\Main\Application::getDocumentRoot();
+        $rotationRoot = $docRoot.'/upload/.awz.allxls.rotation';
+        if (!is_dir($rotationRoot)) {
+            @mkdir($rotationRoot, BX_DIR_PERMISSIONS ?? 0755, true);
+        }
+        // deny для Apache: файлы не должны отдаваться перечислением/директорией
+        if (!is_file($rotationRoot.'/.htaccess')) {
+            @file_put_contents($rotationRoot.'/.htaccess', "Require all denied\n");
+        }
+        $secret = $this->ensureRotationSecret($settings);
+        $dirBase = $docRoot.'/upload/.awz.allxls.rotation/'.md5('awz.allxls|rotation|'.$secret);
+        $now = time();
+        $ext = strtolower(pathinfo($finalAbsPath, PATHINFO_EXTENSION));
+        // номер периода: уникален для каждого часа/дня/недели/месяца
+        $buckets = [
+            'hourly' => (int)floor($now / 3600),
+            'daily' => (int)floor($now / 86400),
+            'weekly' => (int)floor($now / (86400 * 7)),
+            'monthly' => ((int)date('Y', $now) - 1970) * 12 + ((int)date('n', $now) - 1),
+        ];
+        $counts = [
+            'hourly' => max(0, (int)($settings['EXPORT_ROTATION_HOURLY'] ?? 12)),
+            'daily' => max(0, (int)($settings['EXPORT_ROTATION_DAILY'] ?? 3)),
+            'weekly' => max(0, (int)($settings['EXPORT_ROTATION_WEEKLY'] ?? 4)),
+            'monthly' => max(0, (int)($settings['EXPORT_ROTATION_MONTHLY'] ?? 1)),
+        ];
+        $result = ['rotated' => []];
+        foreach ($buckets as $period => $bucket) {
+            $count = $counts[$period];
+            if ($count <= 0) continue;
+            $slot = $bucket % $count;
+            $dir = $dirBase.'/'.$period.'/s'.$slot;
+            if (!is_dir($dir)) {
+                if (!@mkdir($dir, BX_DIR_PERMISSIONS ?? 0755, true)) {
+                    Logger::error('iblockexport.rotateFinalFile: mkdir failed', [
+                        'profile_id' => $profileId, 'period' => $period, 'slot' => $slot,
+                    ]);
+                    continue;
+                }
+            }
+            $target = $dir.'/export_'.$period.'_s'.$slot.($ext !== '' ? '.'.$ext : '');
+            if (@copy($finalAbsPath, $target)) {
+                @chmod($target, 0666);
+                $result['rotated'][$period] = $target;
+            } else {
+                Logger::error('iblockexport.rotateFinalFile: copy failed', [
+                    'profile_id' => $profileId, 'period' => $period, 'slot' => $slot,
+                ]);
+            }
+        }
+        if ($result['rotated']) {
+            Logger::info('iblockexport.rotateFinalFile: rotated', [
+                'profile_id' => $profileId, 'slots' => array_keys($result['rotated']),
+            ]);
+        }
+        return $result;
     }
 
     /**
@@ -94,10 +748,33 @@ class iblockexport implements ExportBase
     /**
      * @inheritDoc
      */
-    public function extractFieldValue(array $record, string $field, string $delimiter = ', '): string
+    public function extractFieldValue(array $record, string $field, string $delimiter = ', ', array $opts = []): string
     {
         if ($field === '') return '';
         $delimiter = $delimiter !== '' ? $delimiter : ', ';
+        $pathDelim = (string)($opts['PATH_DELIMETER'] ?? '|');
+        if ($pathDelim === '') $pathDelim = '|';
+        $sectionValue = (string)($opts['SECTION_VALUE'] ?? '');
+
+        // поля разделов: в записи — ID разделов (или один ID родителя),
+        // значения резолвятся по типу из опций колонки
+        if (in_array($field, ['IBLOCK_SECTION', 'IBLOCK_SECTION_PARENT', 'CATEGORY_PATH'], true)) {
+            $value = $record[$field] ?? '';
+            if ($value === '' || $value === []) return '';
+            if (!is_array($value)) $value = [$value];
+            if ($field === 'CATEGORY_PATH') {
+                // путь каждого раздела, несколько путей — через разделитель колонки
+                return implode($delimiter, array_map(
+                    fn(int $sid) => $this->getSectionPath((int)$sid, $sectionValue, $pathDelim),
+                    array_map('intval', $value)
+                ));
+            }
+            return implode($delimiter, array_map(
+                fn(int $sid) => $this->getSectionValue((int)$sid, $sectionValue),
+                array_map('intval', $value)
+            ));
+        }
+
         if (strpos($field, 'PROPERTY_') === 0) {
             $value = $record[$field.'_VALUE'] ?? ($record[$field] ?? '');
         } else {

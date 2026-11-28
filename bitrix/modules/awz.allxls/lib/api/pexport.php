@@ -4,6 +4,8 @@ namespace Awz\Allxls\Api;
 use Bitrix\Main\Loader;
 use Bitrix\Main\Localization\Loc;
 use Awz\Allxls\Tables\ProfilesTable;
+use Awz\Allxls\Access\AccessController;
+use Awz\Allxls\Access\Custom\ActionDictionary;
 use Awz\Allxls\Services\ExportBase;
 use Awz\Allxls\Services\iblockexport;
 use Awz\Allxls\MapRules;
@@ -138,6 +140,51 @@ class Pexport extends \Bitrix\Main\Engine\Controller {
         }
     }
 
+    /**
+     * Проверка прав модуля перед действием (защита от IDOR:
+     * выгрузка/настройки чужого профиля без права). Чтение настроек —
+     * ACTION_EXPORT_VIEW, запуск выгрузки — ACTION_EXPORT_LOAD,
+     * изменение параметров/настроек/завершение — ACTION_EXPORT_EDIT.
+     *
+     * @param \Bitrix\Main\Engine\Action $action
+     * @return bool
+     */
+    protected function processBeforeAction(\Bitrix\Main\Engine\Action $action)
+    {
+        if (!parent::processBeforeAction($action)) return false;
+
+        $name = (string)$action->getName();
+        if ($name === 'forward') return true;
+
+        $viewActions = ['settings' => true, 'colsettings' => true];
+        $loadActions = ['export' => true];
+        $editActions = ['savesettings' => true, 'saveparams' => true, 'finish' => true];
+
+        if (isset($viewActions[$name])) {
+            if (!AccessController::can(0, ActionDictionary::ACTION_EXPORT_VIEW)) {
+                $this->addError(new \Bitrix\Main\Error('Доступ запрещен', 'ACCESS_DENIED'));
+                return false;
+            }
+            return true;
+        }
+        if (isset($loadActions[$name])) {
+            // запуск — LOAD; пользователю с VIEW но без LOAD выгрузка недоступна
+            if (!AccessController::can(0, ActionDictionary::ACTION_EXPORT_LOAD)) {
+                $this->addError(new \Bitrix\Main\Error('Доступ запрещен', 'ACCESS_DENIED'));
+                return false;
+            }
+            return true;
+        }
+        if (isset($editActions[$name])) {
+            if (!AccessController::can(0, ActionDictionary::ACTION_EXPORT_EDIT)) {
+                $this->addError(new \Bitrix\Main\Error('Доступ запрещен', 'ACCESS_DENIED'));
+                return false;
+            }
+            return true;
+        }
+        return true;
+    }
+
     public function configureActions()
     {
         return [
@@ -195,6 +242,9 @@ class Pexport extends \Bitrix\Main\Engine\Controller {
             $service = null;
         }
         if (!$service instanceof ExportBase) {
+            \Awz\Allxls\Logger::warning('pexport.resolveService: service not registered, fallback to iblockexport', [
+                'dest_type' => $destType, 'code' => $code,
+            ]);
             $service = new iblockexport();
         }
 
@@ -212,6 +262,26 @@ class Pexport extends \Bitrix\Main\Engine\Controller {
             }
         }
         return $service;
+    }
+
+    /**
+     * ID сущности-источника из настроек профиля: для DEST_TYPE=hlblock —
+     * HLBLOCK_ID, для DEST_TYPE=orm — путь к файлу ORM-класса (ORM_FILE),
+     * иначе — IBLOCK_ID.
+     *
+     * @param array $settings настройки профиля
+     * @return string
+     */
+    protected function getEntityId(array $settings): string
+    {
+        $destType = (string)($settings['DEST_TYPE'] ?? '');
+        if ($destType === 'hlblock') {
+            return (string)($settings['HLBLOCK_ID'] ?? 0);
+        }
+        if ($destType === 'orm') {
+            return trim(str_replace('\\', '/', (string)($settings['ORM_FILE'] ?? '')));
+        }
+        return (string)($settings['IBLOCK_ID'] ?? 0);
     }
 
     /**
@@ -260,7 +330,7 @@ class Pexport extends \Bitrix\Main\Engine\Controller {
     protected function buildExportFilter(int $id, array $settings): array
     {
         $destType = (string)($settings['DEST_TYPE'] ?? 'iblock');
-        $entityId = (string)($settings['IBLOCK_ID'] ?? '');
+        $entityId = (string)$this->getEntityId($settings);
         $filter = $this->getExportFilter($settings);
 
         $event = new \Bitrix\Main\Event('awz.allxls', 'onAwzAllxlsBuildExportFilter', [
@@ -339,8 +409,16 @@ class Pexport extends \Bitrix\Main\Engine\Controller {
     protected function getExportFields(int $id, array $profile, array $settings): array
     {
         $service = $this->resolveService($settings);
-        $entityId = (string)($settings['IBLOCK_ID'] ?? '');
+        $entityId = (string)$this->getEntityId($settings);
         $groups = $service->getFields($entityId);
+        if (!$groups) {
+            \Awz\Allxls\Logger::warning('pexport.getExportFields: empty field groups', [
+                'profile_id' => $id,
+                'dest_type' => (string)($settings['DEST_TYPE'] ?? ''),
+                'entity_id' => $entityId,
+                'service' => get_class($service),
+            ]);
+        }
 
         $event = new \Bitrix\Main\Event('awz.allxls', 'onAwzAllxlsGetExportFields', [
             'PROFILE_ID' => $id,
@@ -414,6 +492,14 @@ class Pexport extends \Bitrix\Main\Engine\Controller {
                 // TYPE=transform (действие преобразования) и TYPE=skip (пропуск строки)
                 $rules = self::normalizeExportRules((array)($col['RULES'] ?? []));
 
+                // разделитель пути разделов (Категория 1/Подкатегория) — опция
+                // полей разделов IBLOCK_SECTION/IBLOCK_SECTION_PARENT/CATEGORY_PATH
+                $pathDelimeter = (string)($col['PATH_DELIMETER'] ?? '|');
+                if ($pathDelimeter === '') $pathDelimeter = '|';
+                // что выводить для раздела: '' (название) | id | code | xml_id
+                $sectionValue = (string)($col['SECTION_VALUE'] ?? '');
+                if (!in_array($sectionValue, ['', 'id', 'code', 'xml_id'], true)) $sectionValue = '';
+
                 $columns[] = [
                     'NAME' => trim((string)($col['NAME'] ?? '')),
                     'FIELD' => $field,
@@ -421,6 +507,8 @@ class Pexport extends \Bitrix\Main\Engine\Controller {
                     'TRIM' => (($col['TRIM'] ?? '') === 'Y') ? 'Y' : 'N',
                     'CASE' => $case,
                     'DELIMETER' => (string)($col['DELIMETER'] ?? ', '),
+                    'PATH_DELIMETER' => $pathDelimeter,
+                    'SECTION_VALUE' => $sectionValue,
                     'RULES' => $rules,
                 ];
             }
@@ -494,6 +582,19 @@ class Pexport extends \Bitrix\Main\Engine\Controller {
         $trim = (($column['TRIM'] ?? 'N') === 'Y') ? ' checked' : '';
         $case = (string)($column['CASE'] ?? '');
         $dlmtr = (string)($column['DELIMETER'] ?? ', ');
+        // опции полей разделов: разделитель пути + какое значение выводить
+        $pathDlmtr = (string)($column['PATH_DELIMETER'] ?? '|');
+        if ($pathDlmtr === '') $pathDlmtr = '|';
+        $sectionValue = (string)($column['SECTION_VALUE'] ?? '');
+        if (!in_array($sectionValue, ['', 'id', 'code', 'xml_id'], true)) $sectionValue = '';
+        $field = (string)($column['FIELD'] ?? '');
+
+        // многозначность поля: разделитель множ. значения показывается
+        // только для полей, где значений может быть несколько
+        $iblockId = (int)($settings['IBLOCK_ID'] ?? 0);
+        $isMulti = self::isMultiExportField($field, $iblockId);
+        // поле раздела: опции пути и значения раздела
+        $isSectionField = in_array($field, ['IBLOCK_SECTION', 'IBLOCK_SECTION_PARENT', 'CATEGORY_PATH'], true);
         // правила приводим к формату импорта (MapRules) — старые форматы конвертируются
         $rules = self::normalizeExportRules(
             (isset($column['RULES']) && is_array($column['RULES'])) ? $column['RULES'] : []
@@ -534,10 +635,27 @@ class Pexport extends \Bitrix\Main\Engine\Controller {
                     <option value="firstupper"<?=$case === 'firstupper' ? ' selected' : ''?>>Заглавная (первая буква)</option>
                 </select>
             </div>
+            <?if ($isMulti) {?>
             <div class="awz-allxls-mapdlg__row">
                 <label class="awz-allxls-mapdlg__label">Разделитель множ. значения:</label>
                 <input type="text" name="DELIMETER" value="<?=htmlspecialcharsbx($dlmtr)?>">
             </div>
+            <?}?>
+            <?if ($isSectionField) {?>
+            <div class="awz-allxls-mapdlg__row">
+                <label class="awz-allxls-mapdlg__label">Значение раздела:</label>
+                <select name="SECTION_VALUE">
+                    <option value=""<?=$sectionValue === '' ? ' selected' : ''?>>Название</option>
+                    <option value="id"<?=$sectionValue === 'id' ? ' selected' : ''?>>ID</option>
+                    <option value="code"<?=$sectionValue === 'code' ? ' selected' : ''?>>Символьный код</option>
+                    <option value="xml_id"<?=$sectionValue === 'xml_id' ? ' selected' : ''?>>Внешний код</option>
+                </select>
+            </div>
+            <div class="awz-allxls-mapdlg__row">
+                <label class="awz-allxls-mapdlg__label">Разделитель пути раздела:</label>
+                <input type="text" name="PATH_DELIMETER" value="<?=htmlspecialcharsbx($pathDlmtr)?>">
+            </div>
+            <?}?>
 
             <div class="awz-allxls-mapdlg__section">Правила обработки</div>
 
@@ -823,7 +941,12 @@ class Pexport extends \Bitrix\Main\Engine\Controller {
     /**
      * Сохранение параметров запуска экспорта.
      */
-    public function saveParamsAction(int $id = 0, int $hitTimeLimit = 20, int $maxExecutionTime = 0, string $logErrors = 'N', int $requestDelay = 0, string $stepByStep = 'N')
+    public function saveParamsAction(
+        int $id = 0, int $hitTimeLimit = 20, int $maxExecutionTime = 0, string $logErrors = 'N',
+        int $requestDelay = 0, string $stepByStep = 'N',
+        string $rotation = 'N', int $rotationMonthly = 1, int $rotationWeekly = 4, int $rotationDaily = 3,
+        int $rotationHourly = 12
+    )
     {
         $id = (int)$id;
         $profile = $this->getProfile($id);
@@ -836,6 +959,12 @@ class Pexport extends \Bitrix\Main\Engine\Controller {
         $settings['EXPORT_LOG_ERRORS'] = ($logErrors === 'Y') ? 'Y' : 'N';
         $settings['EXPORT_REQUEST_DELAY'] = max(0, $requestDelay);
         $settings['EXPORT_STEP_BY_STEP'] = ($stepByStep === 'Y') ? 'Y' : 'N';
+        // ротация выгрузок (резервное копирование, см. iblockexport::rotateFinalFile)
+        $settings['EXPORT_ROTATION'] = ($rotation === 'Y') ? 'Y' : 'N';
+        $settings['EXPORT_ROTATION_MONTHLY'] = min(12, max(0, $rotationMonthly));
+        $settings['EXPORT_ROTATION_WEEKLY'] = min(26, max(0, $rotationWeekly));
+        $settings['EXPORT_ROTATION_DAILY'] = min(31, max(0, $rotationDaily));
+        $settings['EXPORT_ROTATION_HOURLY'] = min(48, max(0, $rotationHourly));
         ProfilesTable::update($id, ['SETTINGS' => $settings]);
         return ['saved' => true];
     }
@@ -927,7 +1056,7 @@ class Pexport extends \Bitrix\Main\Engine\Controller {
         if (!is_array($settings)) $settings = [];
         // ключи листов (SHEET1/SHEET2/...) приводим к числовым индексам 0..N-1
         $sheets = array_values(is_array($settings['EXPORT_SHEETS'] ?? null) ? $settings['EXPORT_SHEETS'] : []);
-        $iblockId = (int)($settings['IBLOCK_ID'] ?? 0);
+        $entityId = $this->getEntityId($settings);
 
         if (!$sheets) {
             $this->addError(new \Bitrix\Main\Error(
@@ -935,7 +1064,16 @@ class Pexport extends \Bitrix\Main\Engine\Controller {
             ));
             return null;
         }
-        if ($iblockId <= 0) {
+        $destTypeCheck = (string)($settings['DEST_TYPE'] ?? '');
+        if ($destTypeCheck === 'orm') {
+            if (trim((string)$entityId) === '') {
+                $this->addError(new \Bitrix\Main\Error(
+                    Loc::getMessage('AWZ_ALLXLS_API_PEXPORT_ORM_FILE_EMPTY')
+                        ?: 'Укажите файл ORM-сущности в настройках профиля', 'ORM_FILE_EMPTY'
+                ));
+                return null;
+            }
+        } elseif ($entityId <= 0) {
             $this->addError(new \Bitrix\Main\Error(
                 Loc::getMessage('AWZ_ALLXLS_API_PEXPORT_IBLOCK_EMPTY'), 'IBLOCK_EMPTY'
             ));
@@ -946,10 +1084,31 @@ class Pexport extends \Bitrix\Main\Engine\Controller {
         // итоговый фильтр выборки записей (JSON-фильтр шага 2 + событие)
         $service = $this->resolveService($settings);
         $exportFilter = $this->buildExportFilter($id, $settings);
+        \Awz\Allxls\Logger::info('pexport.export: hit start', [
+            'profile_id' => $id, 'reset' => $reset, 'lastId' => $lastId ?? null,
+            'hitTimeLimit' => $hitTimeLimit, 'stepByStep' => $stepByStep,
+            'service' => get_class($service),
+        ]);
 
-        $scriptLimit = $maxExecutionTime > 0 ? $maxExecutionTime : ($hitTimeLimit + 10);
-        if (function_exists('set_time_limit')) @set_time_limit($scriptLimit);
-        if (function_exists('ini_set')) @ini_set('max_execution_time', (string)$scriptLimit);
+        $scriptLimit = ($maxExecutionTime > 0 ? $maxExecutionTime : ($hitTimeLimit + 60)) + 30;
+        // в cron-прогоне (CLI) PHP-лимит не ставим — контрольные точки хита
+        // проверяются модулем самостоятельно, а жесткий PHP-лимит убивал
+        // процесс посреди длинного батча до сохранения состояния
+        if ($fromCron === 'Y') {
+            if (function_exists('set_time_limit')) @set_time_limit(0);
+            if (function_exists('ini_set')) @ini_set('max_execution_time', '0');
+        } else {
+            if (function_exists('set_time_limit')) @set_time_limit($scriptLimit);
+            if (function_exists('ini_set')) @ini_set('max_execution_time', (string)$scriptLimit);
+            // повторная проверка фактического лимита: если хостинг не дал поднять
+            // max_execution_time (set_time_limit/ini_set молча не сработали) —
+            // корректируем время хита под реальное значение, чтобы процесс
+            // не был убит до сохранения состояния
+            $iniEffective = (int)ini_get('max_execution_time');
+            if ($iniEffective > 0 && $iniEffective < $scriptLimit) {
+                $hitTimeLimit = max(10, $iniEffective - 15);
+            }
+        }
 
         $hitStart = microtime(true);
 
@@ -987,7 +1146,13 @@ class Pexport extends \Bitrix\Main\Engine\Controller {
         }
         if (!in_array($fileExt, ['csv', 'xlsx', 'json'], true)) $fileExt = 'xlsx';
         $finalPath = (string)($settings['FILE_PATH'] ?? '');
-        if ($finalPath === '' || strpos($finalPath, '..') !== false) {
+        // путь выгрузки — только каталог /upload/awz.allxls/ и расширение
+        // из allowlist (защита от перезаписи произвольных файлов);
+        // иначе — штатный путь по умолчанию
+        if ($finalPath === ''
+            || strpos($finalPath, '..') !== false
+            || strpos($finalPath, '/upload/awz.allxls/') !== 0
+            || !in_array(strtolower(pathinfo($finalPath, PATHINFO_EXTENSION)), ['csv', 'xlsx', 'json'], true)) {
             $finalPath = $relDir.'profile_'.$id.'.'.$fileExt;
         }
         $tmpDir = '/upload/tmp/awz.allxls/export/';
@@ -1002,6 +1167,37 @@ class Pexport extends \Bitrix\Main\Engine\Controller {
             // CSV — только один лист
             $sheets = array_slice($sheets, 0, 1);
             $sheetIdx = 0;
+            // разделитель CSV (одиночный символ, иначе — запятая)
+            $csvDelimiter = (string)($settings['CSV_DELIMITER'] ?? '');
+            if (strlen($csvDelimiter) !== 1) $csvDelimiter = ',';
+            // целевая кодировка CSV (значения конвертируются при записи,
+            // перекодировка готового файла между хитами не нужна)
+            $csvEncoding = (string)($settings['CSV_ENCODING'] ?? 'utf8');
+            if ($csvEncoding === 'cp1251') {
+                $csvTargetCharset = 'Windows-1251';
+            } elseif ($csvEncoding === 'other' && (string)($settings['CSV_ENCODING_CUSTOM'] ?? '') !== '') {
+                // нормализация произвольного имени кодировки (КОИ-8/Р → KOI8-R,
+                // CP1251 → Windows-1251 и т.д.); нераспознанное имя → ошибка,
+                // значения молча оставались в UTF-8
+                $csvTargetCharset = self::normalizeCharset((string)$settings['CSV_ENCODING_CUSTOM']);
+                if ($csvTargetCharset === '') {
+                    $this->processErrors[] = 'Кодировка «'
+                        .(string)$settings['CSV_ENCODING_CUSTOM']
+                        .'» не поддерживается сервером — выгрузка в UTF-8';
+                    \Awz\Allxls\Logger::error('pexport.export: unsupported csv charset', [
+                        'profile_id' => $id,
+                        'charset' => (string)$settings['CSV_ENCODING_CUSTOM'],
+                    ]);
+                }
+            } else {
+                $csvTargetCharset = '';
+            }
+            if ($csvTargetCharset !== '' && strcasecmp($csvTargetCharset, 'UTF-8') === 0) {
+                $csvTargetCharset = '';
+            }
+        } else {
+            $csvDelimiter = ',';
+            $csvTargetCharset = '';
         }
 
         if ($reset && file_exists($absPath)) {
@@ -1015,6 +1211,7 @@ class Pexport extends \Bitrix\Main\Engine\Controller {
             // литералы шаблона + содержимое part-файлов на месте макросов
             // #<ИМЯ ЛИСТА># (без шаблона — массив объектов первого листа)
             $jsonHandle = null;
+            $csvHandle = null;
             $jsonPartPath = '';
             $jsonTemplateRaw = $isJson ? trim((string)($settings['EXPORT_JSON_TEMPLATE'] ?? '')) : '';
             $jsonTemplateMode = $isJson && $jsonTemplateRaw !== '';
@@ -1036,8 +1233,13 @@ class Pexport extends \Bitrix\Main\Engine\Controller {
                 }
             }
 
-            if (!$isJson) {
-                // открываем книгу: существующую или новую (листы по конфигу)
+            if (!$isJson && !$isCsv) {
+                // xlsx: открываем книгу: существующую или новую (листы по конфигу)
+                // пустой/обрывочный файл (0 байт) от падшего хита — не загружаем:
+                // пересоздаем с нуля, иначе каждый следующий хит падает на load()
+                if (file_exists($absPath) && filesize($absPath) < 2) {
+                    @unlink($absPath);
+                }
                 if (file_exists($absPath)) {
                     $spreadsheet = IOFactory::load($absPath);
                 } else {
@@ -1065,15 +1267,93 @@ class Pexport extends \Bitrix\Main\Engine\Controller {
             $done = false;
             $batchSize = $stepByStep ? 1 : 100;
 
+            // общее количество записей источника по фильтру экспорта —
+            // для реального прогресса («Остаток, %»); считается один раз
+            // на прогон и кешируется в состоянии (TOTAL), пересчет при reset
+            $total = (int)($state['TOTAL'] ?? 0);
+            if ($total <= 0) {
+                $total = $service->countElements((string)$entityId, $exportFilter);
+                \Awz\Allxls\Logger::debug('pexport.export: total counted', [
+                    'profile_id' => $id, 'total' => $total,
+                ]);
+            }
+
             while ((microtime(true) - $hitStart) < $hitTimeLimit) {
                 if ($sheetIdx >= count($sheets)) {
                     $done = true;
                     break;
                 }
                 $sheetCfg = $sheets[$sheetIdx];
-                $ws = $isJson ? null : $spreadsheet->getSheet($sheetIdx);
+                $ws = ($isJson || $isCsv) ? null : $spreadsheet->getSheet($sheetIdx);
 
-                if ($isJson) {
+                if ($isCsv) {
+                    // CSV — потоковая дозапись (fputcsv) без пересборки книги:
+                    // перечитывание CSV через IOFactory::load на каждом хите
+                    // читало файл с настройками по умолчанию (не совпадающими
+                    // с CSV_DELIMITER/кодировкой писателя), после чего save()
+                    // перезаписывал файл «с начала», теряя строки предыдущих хитов
+                    $csvPartPath = $absPath;
+                    $csvHandle = @fopen($csvPartPath, 'c+');
+                    if (!$csvHandle) {
+                        throw new \Bitrix\Main\IO\IoException('Не удалось открыть файл выгрузки CSV: '.$csvPartPath);
+                    }
+                    @flock($csvHandle, LOCK_EX);
+                    $size = filesize($csvPartPath);
+                    if ($size === false || $size < 2) {
+                        // новый файл: строка заголовков из имен активных колонок
+                        ftruncate($csvHandle, 0);
+                        fseek($csvHandle, 0);
+                        $header = [];
+                        foreach ((array)($sheetCfg['COLUMNS'] ?? []) as $column) {
+                            if (is_array($column) && ($column['ACTIVE'] ?? 'Y') === 'N') continue;
+                            $header[] = $this->csvEncodeValue((string)($column['NAME'] ?? ''), $csvTargetCharset);
+                        }
+                        fputcsv($csvHandle, $header, $csvDelimiter, '"', '\\');
+                        \Awz\Allxls\Logger::debug('pexport.export: csv header written', [
+                            'profile_id' => $id, 'path' => $relPath,
+                            'delimiter' => $csvDelimiter, 'columns' => count($header),
+                        ]);
+                    } else {
+                        // существующий файл: курсор — в конец; ремонт хвоста
+                        // после обрыва хита (незавершенная строка без \n)
+                        fseek($csvHandle, 0, SEEK_END);
+                        $size = (int)fstat($csvHandle)['size'];
+                        $scan = min(65536, $size - 1);
+                        if ($scan > 0) {
+                            fseek($csvHandle, $size - $scan);
+                            $tail = fread($csvHandle, $scan);
+                            $nl = strrpos($tail, "\n");
+                            if ($nl === false) {
+                                // целостный хвост не найден — начинаем заново
+                                ftruncate($csvHandle, 0);
+                                fseek($csvHandle, 0);
+                                $header = [];
+                                foreach ((array)($sheetCfg['COLUMNS'] ?? []) as $column) {
+                                    if (is_array($column) && ($column['ACTIVE'] ?? 'Y') === 'N') continue;
+                                    $header[] = $this->csvEncodeValue((string)($column['NAME'] ?? ''), $csvTargetCharset);
+                                }
+                                fputcsv($csvHandle, $header, $csvDelimiter, '"', '\\');
+                                \Awz\Allxls\Logger::debug('pexport.export: csv tail unrecoverable, header rewritten', [
+                                    'profile_id' => $id, 'path' => $relPath, 'size' => $size,
+                                ]);
+                            } else {
+                                $keep = $size - $scan + $nl + 1;
+                                if ($keep < $size) {
+                                    ftruncate($csvHandle, $keep);
+                                    \Awz\Allxls\Logger::debug('pexport.export: csv tail repaired', [
+                                        'profile_id' => $id, 'path' => $relPath,
+                                        'size' => $size, 'kept' => $keep,
+                                    ]);
+                                }
+                                fseek($csvHandle, 0, SEEK_END);
+                            }
+                        }
+                    }
+                    \Awz\Allxls\Logger::debug('pexport.export: csv handle opened', [
+                        'profile_id' => $id, 'path' => $relPath,
+                        'size' => (int)@filesize($csvPartPath),
+                    ]);
+                } elseif ($isJson) {
                     // ключи объектов JSON пересчитываются на каждый лист
                     $this->jsonKeys = [];
                     $this->jsonKeysUsed = [];
@@ -1134,19 +1414,32 @@ class Pexport extends \Bitrix\Main\Engine\Controller {
                     $select[] = $field;
                 }
 
+                \Awz\Allxls\Logger::debug('pexport.export: batch fetch', [
+                    'profile_id' => $id, 'sheet' => $sheetIdx, 'lastId' => $lastId,
+                    'batchSize' => $batchSize, 'select' => $select,
+                ]);
                 $rows = $service->getElements(
-                    (string)$iblockId,
+                    (string)$entityId,
                     $lastId,
                     $batchSize,
                     $select,
                     $exportFilter
                 );
+                \Awz\Allxls\Logger::debug('pexport.export: batch fetched', [
+                    'profile_id' => $id, 'rows' => count($rows),
+                ]);
 
                 if (!$rows) {
                     // лист закончился: финализируем его JSON-файл и идем дальше
                     if ($isJson && is_resource($jsonHandle)) {
                         $this->jsonFinalizePart($jsonHandle);
                         $jsonHandle = null;
+                    }
+                    if ($isCsv && is_resource($csvHandle)) {
+                        fflush($csvHandle);
+                        @flock($csvHandle, LOCK_UN);
+                        fclose($csvHandle);
+                        $csvHandle = null;
                     }
                     $sheetIdx++;
                     $lastId = 0;
@@ -1155,7 +1448,7 @@ class Pexport extends \Bitrix\Main\Engine\Controller {
 
                 // для JSON строка-заголовок отсутствует (объекты), нумерация
                 // строк книги нужна только xlsx/csv
-                $rowNum = $isJson ? 0 : $ws->getHighestRow();
+                $rowNum = ($isJson || $isCsv) ? 0 : $ws->getHighestRow();
                 if ($rowNum < 1) $rowNum = 1;
                 foreach ($rows as $fields) {
                     $recordId = $service->getRecordId(is_array($fields) ? $fields : []);
@@ -1165,10 +1458,16 @@ class Pexport extends \Bitrix\Main\Engine\Controller {
                     foreach ($activeColumns as $column) {
                         $field = (string)($column['FIELD'] ?? '');
                         if ($field === '') continue;
+                        // опции поля: разделитель пути/значения раздела (поля разделов)
+                        $fieldOpts = [
+                            'PATH_DELIMETER' => (string)($column['PATH_DELIMETER'] ?? '|') ?: '|',
+                            'SECTION_VALUE' => (string)($column['SECTION_VALUE'] ?? ''),
+                        ];
                         $rawValues[$field] = $service->extractFieldValue(
                             $fields,
                             $field,
-                            (string)($column['DELIMETER'] ?? ', ')
+                            (string)($column['DELIMETER'] ?? ', '),
+                            $fieldOpts
                         );
                     }
                     // конфиг колонок для макросов #COL_*# (формат импорта)
@@ -1200,14 +1499,18 @@ class Pexport extends \Bitrix\Main\Engine\Controller {
                         foreach ($select as $fieldCode) {
                             $debugRow['raw'][] = [
                                 'field' => (string)$fieldCode,
-                                'value' => $service->extractFieldValue($fields, (string)$fieldCode, ', '),
+                                'value' => $service->extractFieldValue($fields, (string)$fieldCode, ', ', [
+                                    'PATH_DELIMETER' => '|',
+                                    'SECTION_VALUE' => '',
+                                ]),
                             ];
                         }
                     }
                     // опции контекста правил (колонки для макросов #COL_*# и т.д.)
                     $options = [
                         'columns' => $columnsCfg,
-                        'iblock_id' => $iblockId,
+                        'iblock_id' => $entityId,
+                        'entity_id' => $entityId,
                     ];
                     // накопитель сработавших правил строки (как в импорте)
                     $rowApplied = [];
@@ -1310,6 +1613,14 @@ class Pexport extends \Bitrix\Main\Engine\Controller {
                             $idx++;
                         }
                         fwrite($jsonHandle, json_encode($item, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES).",\n");
+                    } elseif ($isCsv) {
+                        // потоковая дозапись строки CSV: значения сразу в целевой
+                        // кодировке (перекодировка готового файла не требуется)
+                        $csvRow = [];
+                        foreach ($rowValues as $value) {
+                            $csvRow[] = $this->csvEncodeValue($value, $csvTargetCharset);
+                        }
+                        fputcsv($csvHandle, $csvRow, $csvDelimiter, '"', '\\');
                     } else {
                         $rowNum++;
                         $col = 1;
@@ -1330,7 +1641,10 @@ class Pexport extends \Bitrix\Main\Engine\Controller {
                         break 2;
                     }
                 }
-                $this->processStats['Прогресс, %'] = 0; // точный процент неизвестен до завершения
+                // реальный прогресс: обработано из общего количества по фильтру
+                $this->processStats['Прогресс, %'] = ($total > 0)
+                    ? min(99, (int)floor($processed * 100 / $total))
+                    : 0;
             }
 
             if ($sheetIdx >= count($sheets) && !$rows) {
@@ -1384,40 +1698,45 @@ class Pexport extends \Bitrix\Main\Engine\Controller {
                         if (is_file($partFile)) @unlink($partFile);
                     }
                 }
-            } else {
-                if ($isCsv) {
-                    $writer = IOFactory::createWriter($spreadsheet, 'Csv');
-                    if (method_exists($writer, 'setDelimiter')) {
-                        $writer->setDelimiter((string)($settings['CSV_DELIMITER'] ?? ',') ?: ',');
-                    }
-                } else {
-                    $writer = IOFactory::createWriter($spreadsheet, 'Xlsx');
+            } elseif ($isCsv) {
+                // CSV: файл уже записан потоково (fputcsv) — закрываем хендл,
+                // если хит прервался по таймеру в середине листа
+                if (is_resource($csvHandle)) {
+                    fflush($csvHandle);
+                    @flock($csvHandle, LOCK_UN);
+                    fclose($csvHandle);
+                    $csvHandle = null;
                 }
+                // права: чтение+запись всем (0666) — как для xlsx
+                if (file_exists($absPath)) {
+                    @chmod($absPath, 0666);
+                }
+                \Awz\Allxls\Logger::debug('pexport.export: csv saved', [
+                    'profile_id' => $id, 'path' => $relPath,
+                    'size' => (int)@filesize($absPath),
+                    'processed' => $processed,
+                ]);
+            } else {
+                $writer = IOFactory::createWriter($spreadsheet, 'Xlsx');
+                \Awz\Allxls\Logger::debug('pexport.export: saving book', [
+                    'profile_id' => $id, 'ext' => $fileExt, 'path' => $relPath,
+                ]);
                 $writer->save($absPath);
                 $spreadsheet->disconnectWorksheets();
                 unset($spreadsheet);
+                // права: чтение+запись всем (0666), чтобы файл был доступен
+                // на запись другим процессам (cron, CLI, веб-хиты)
+                if (file_exists($absPath)) {
+                    @chmod($absPath, 0666);
+                }
+                \Awz\Allxls\Logger::debug('pexport.export: book saved', [
+                    'profile_id' => $id, 'size' => (int)@filesize($absPath),
+                ]);
             }
 
-            // конвертация CSV-выгрузки в выбранную кодировку (utf8 | cp1251 | other)
-            if ($isCsv) {
-                $csvEncoding = (string)($settings['CSV_ENCODING'] ?? 'utf8');
-                if ($csvEncoding === 'cp1251') {
-                    $targetCharset = 'Windows-1251';
-                } elseif ($csvEncoding === 'other' && (string)($settings['CSV_ENCODING_CUSTOM'] ?? '') !== '') {
-                    $targetCharset = (string)$settings['CSV_ENCODING_CUSTOM'];
-                } else {
-                    $targetCharset = '';
-                }
-                if ($targetCharset !== '' && strcasecmp($targetCharset, 'UTF-8') !== 0 && is_file($absPath)) {
-                    $content = @file_get_contents($absPath);
-                    if ($content !== false) {
-                        $converted = @mb_convert_encoding($content, $targetCharset, 'UTF-8');
-                        if ($converted !== false) {
-                            @file_put_contents($absPath, $converted);
-                        }
-                    }
-                }
-            }
+            // CSV-выгрузка пишется сразу в целевой кодировке ($csvTargetCharset),
+            // отдельная конвертация готового файла между хитами не нужна
+            // (раньше перекодировка на каждом хите портила уже перекодированное)
 
             // накопленное общее время работы экспорта (продолжается между вызовами)
             $elapsed = microtime(true) - $hitStart;
@@ -1435,13 +1754,49 @@ class Pexport extends \Bitrix\Main\Engine\Controller {
 
             // завершение: копируем временный файл по финальному пути
             $stateFile = $relPath;
+            $finalAbs = '';
             if ($done && is_file($absPath)) {
                 $finalAbs = \Bitrix\Main\Application::getDocumentRoot().$finalPath;
-                $finalDir = dirname($finalAbs);
-                if (!is_dir($finalDir)) @mkdir($finalDir, BX_DIR_PERMISSIONS ?? 0755, true);
-                if (@copy($absPath, $finalAbs)) {
-                    @unlink($absPath);
-                    $stateFile = $finalPath;
+                // финальный путь — только выделенный каталог выгрузок
+                // /upload/awz.allxls/ (realpath + префикс) и расширение
+                // из allowlist; при нарушении — файл остается во временном
+                // каталоге, выгрузка отдается из него
+                $allowedDir = realpath(\Bitrix\Main\Application::getDocumentRoot().'/upload/awz.allxls');
+                $finalDirReal = realpath(dirname($finalAbs));
+                $finalExt = strtolower(pathinfo($finalAbs, PATHINFO_EXTENSION));
+                $finalCheck = $finalDirReal !== false
+                    ? $finalDirReal.'/'.basename($finalPath)
+                    : false;
+                if ($allowedDir === false || $finalCheck === false
+                    || strpos($finalCheck, $allowedDir.DIRECTORY_SEPARATOR) !== 0
+                    || !in_array($finalExt, ['csv', 'xlsx', 'json'], true)) {
+                    \Awz\Allxls\Logger::error('pexport.export: final path denied', [
+                        'profile_id' => $id, 'final_path' => $finalPath,
+                    ]);
+                    $this->processErrors[] = 'Недопустимый путь файла выгрузки — файл остался во временном каталоге';
+                    $finalAbs = '';
+                }
+                if ($finalAbs !== '') {
+                    $finalDir = dirname($finalAbs);
+                    if (!is_dir($finalDir)) @mkdir($finalDir, BX_DIR_PERMISSIONS ?? 0755, true);
+                    if (@copy($absPath, $finalAbs)) {
+                        @unlink($absPath);
+                        $stateFile = $finalPath;
+                    }
+                }
+            }
+
+            // ротация выгрузок (резервное копирование) — механика на стороне сервиса:
+            // ExportBase-сервис с методом rotateFinalFile раскладывает финальный
+            // файл по слотам daily/weekly/monthly (каталог со случайным секретом,
+            // секрет добавляется в SETTINGS по ссылке — сохраняется в профиль)
+            if ($done && $finalAbs !== '' && is_file($finalAbs) && method_exists($service, 'rotateFinalFile')) {
+                try {
+                    $service->rotateFinalFile($id, $finalAbs, $settings);
+                } catch (\Throwable $e) {
+                    \Awz\Allxls\Logger::error('pexport.export: rotation failed', [
+                        'profile_id' => $id, 'error' => $e->getMessage(),
+                    ]);
                 }
             }
 
@@ -1450,6 +1805,8 @@ class Pexport extends \Bitrix\Main\Engine\Controller {
                 'SHEET' => $done ? 0 : $sheetIdx,
                 'LAST_ID' => $done ? 0 : $lastId,
                 'PROCESSED' => $processed,
+                // общее количество записей источника (кеш на прогон)
+                'TOTAL' => $total,
                 'STATS' => $this->processStats,
                 // «живой» дамп для отображения прогресса cron-запуска в UI
                 'STATS_VIEW' => $this->processStats,
@@ -1470,15 +1827,26 @@ class Pexport extends \Bitrix\Main\Engine\Controller {
             }
             ProfilesTable::update($id, ['SETTINGS' => $settings]);
 
+            \Awz\Allxls\Logger::info('pexport.export: hit done', [
+                'profile_id' => $id, 'done' => $done ? 'Y' : 'N',
+                'processed' => $processed, 'sheetIdx' => $sheetIdx, 'lastId' => $lastId,
+                'stateFile' => $stateFile, 'stateSize' => (int)@filesize($stateFile),
+            ]);
+
             if ($done) {
                 $this->processStats['Прогресс, %'] = 100;
+            } else {
+                // остаток по количеству записей источника (фильтр экспорта)
+                $this->processStats['Прогресс, %'] = ($total > 0)
+                    ? min(99, (int)floor($processed * 100 / $total))
+                    : 0;
             }
 
             return [
                 'processed' => $processed,
-                'total' => null,
+                'total' => $total,
                 'done' => $done,
-                'percent' => $done ? 100 : 0,
+                'percent' => (int)($this->processStats['Прогресс, %'] ?? 0),
                 'errors' => $this->processErrors,
                 'stats' => $this->processStats,
                 'file_url' => $this->fileUrl($stateFile),
@@ -1490,6 +1858,17 @@ class Pexport extends \Bitrix\Main\Engine\Controller {
                     : null,
             ];
         } catch (\Throwable $e) {
+            if (isset($csvHandle) && is_resource($csvHandle)) {
+                @flock($csvHandle, LOCK_UN);
+                fclose($csvHandle);
+                $csvHandle = null;
+            }
+            \Awz\Allxls\Logger::error('pexport.export: exception', [
+                'profile_id' => $id,
+                'error' => $e->getMessage(),
+                'file' => $e->getFile().':'.$e->getLine(),
+                'trace' => $e->getTraceAsString(),
+            ]);
             if ($logErrors) {
                 \CEventLog::Add([
                     'SEVERITY' => 'ERROR',
@@ -1552,6 +1931,103 @@ class Pexport extends \Bitrix\Main\Engine\Controller {
     }
 
     /**
+     * Нормализация произвольного имени кодировки CSV (CSV_ENCODING_CUSTOM)
+     * к каноническому виду, понятному mb_convert_encoding/iconv:
+     *  - кириллические названия транслитерируются («КОИ-8/Р» → KOI8-R,
+     *    «ВИНДОВС-1251» → Windows-1251);
+     *  - известные алиасы сводятся к канону (CP1251 → Windows-1251);
+     *  - неподдерживаемые имена возвращаются пустой строкой (выгрузка
+     *    остается в UTF-8, в список ошибок экспорта добавляется запись).
+     *
+     * @param string $charset исходное имя кодировки
+     * @return string каноническое имя или '' если кодировка не поддерживается
+     */
+    public static function normalizeCharset(string $charset): string
+    {
+        $charset = trim($charset);
+        if ($charset === '') return '';
+        // звуковые замены русских названий кодировок (КИРИЛЛИЦА верхним регистром)
+        $sound = str_replace(
+            ['КОИ', 'ВИНДОВС', 'УТФ', 'СР', 'ИСО', 'ИБМ', '8Р', '8-Р'],
+            ['KOI', 'WINDOWS', 'UTF', 'CP', 'ISO', 'IBM', '8R', '8R'],
+            mb_strtoupper(trim($charset), 'UTF-8')
+        );
+        // кириллица → латиница (буквы, встречающиеся в названиях кодировок)
+        $cyr = ['А'=>'A','В'=>'B','С'=>'C','Е'=>'E','Н'=>'H','К'=>'K','М'=>'M','О'=>'O',
+                'Р'=>'R','Т'=>'T','Х'=>'X','У'=>'U','И'=>'I','Д'=>'D','П'=>'P','Ф'=>'F',
+                'Л'=>'L','Г'=>'G','З'=>'Z','Ы'=>'Y','Э'=>'E','Ю'=>'YU','Я'=>'YA'];
+        $latin = strtr($sound, $cyr);
+        // канонические алиасы: без разделителей и в верхнем регистре
+        $compact = strtoupper(preg_replace('/[^A-Za-z0-9]/', '', $latin));
+        $canonical = [
+            'KOI8R' => 'KOI8-R',
+            'CP1251' => 'Windows-1251',
+            'WINDOWS1251' => 'Windows-1251',
+            'CP1252' => 'Windows-1252',
+            'WINDOWS1252' => 'Windows-1252',
+            'UTF8' => 'UTF-8',
+            'CP65001' => 'UTF-8',
+            'CP866' => 'CP866',
+            'IBM866' => 'CP866',
+            'ISO88591' => 'ISO-8859-1',
+            'LATIN1' => 'ISO-8859-1',
+            'ISO885915' => 'ISO-8859-15',
+            'CP1250' => 'Windows-1250',
+            'WINDOWS1250' => 'Windows-1250',
+            'CP1257' => 'Windows-1257',
+            'WINDOWS1257' => 'Windows-1257',
+        ];
+        if (isset($canonical[$compact])) return $canonical[$compact];
+        // не канонический алиас — проверяем исходное имя как есть
+        if (self::charsetSupported($latin)) return $latin;
+        if (self::charsetSupported($charset)) return $charset;
+        return '';
+    }
+
+    /**
+     * Проверка, что кодировка поддерживается mb_convert_encoding или iconv.
+     */
+    protected static function charsetSupported(string $charset): bool
+    {
+        if ($charset === '') return false;
+        try {
+            $t = @mb_convert_encoding('a', $charset, 'UTF-8');
+            if (is_string($t) && $t !== '') return true;
+        } catch (\Throwable $e) {
+            // PHP 8: ValueError на неизвестной кодировке
+        }
+        $t = @iconv('UTF-8', $charset, 'a');
+        return ($t !== false && $t !== null);
+    }
+
+    /**
+     * Конвертация значения CSV-ячейки в целевую кодировку выгрузки
+     * ($charset: UTF-8/пусто → без изменений). Единая для заголовка
+     * и данных — иначе файл получается в разных кодировках.
+     */
+    protected function csvEncodeValue(string $value, string $charset): string
+    {
+        if ($charset === '' || $value === '') return $value;
+        try {
+            $converted = @mb_convert_encoding($value, $charset, 'UTF-8');
+        } catch (\Throwable $e) {
+            $converted = false;
+        }
+        if (is_string($converted) && $converted !== '') return $converted;
+        try {
+            $converted = @iconv('UTF-8', $charset.'//TRANSLIT', $value);
+        } catch (\Throwable $e) {
+            $converted = false;
+        }
+        if (is_string($converted)) return $converted;
+        // не удалось сконвертировать — ячейка без преобразования
+        \Awz\Allxls\Logger::warning('pexport.export: csv value charset conversion failed', [
+            'charset' => $charset,
+        ]);
+        return $value;
+    }
+
+    /**
      * Применение опций обработки колонки к значению: TRIM, CASE.
      */
     protected function applyColumnValue(string $value, array $column): string
@@ -1575,6 +2051,37 @@ class Pexport extends \Bitrix\Main\Engine\Controller {
             }
         }
         return $value;
+    }
+
+    /**
+     * Многозначность поля экспорта: у одиночных полей разделитель
+     * множественного значения не показывается и не применяется.
+     *
+     * @param string $field код поля (ID поля источника)
+     * @param int    $iblockId ID инфоблока (для свойств)
+     * @return bool
+     */
+    protected static function isMultiExportField(string $field, int $iblockId): bool
+    {
+        // поля разделов с множественностью
+        if (in_array($field, ['IBLOCK_SECTION', 'CATEGORY_PATH'], true)) return true;
+        // свойства: множественность — из флага свойства
+        if (strpos($field, 'PROPERTY_') === 0 && $iblockId > 0) {
+            $code = substr($field, strlen('PROPERTY_'));
+            try {
+                $prop = \Bitrix\Iblock\PropertyTable::getList([
+                    'select' => ['MULTIPLE'],
+                    'filter' => ['=IBLOCK_ID' => $iblockId, '=CODE' => $code],
+                    'limit' => 1,
+                ])->fetch();
+                if ($prop) return ($prop['MULTIPLE'] ?? 'N') === 'Y';
+            } catch (\Throwable $e) {
+                \Awz\Allxls\Logger::warning('pexport.isMultiExportField: property lookup failed', [
+                    'iblock' => $iblockId, 'field' => $field,
+                ]);
+            }
+        }
+        return false;
     }
 
     /**

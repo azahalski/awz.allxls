@@ -20,8 +20,9 @@ $csvEncoding = (string)($settings['CSV_ENCODING'] ?? 'utf8');
 if (!in_array($csvEncoding, ['utf8', 'cp1251', 'other'], true)) $csvEncoding = 'utf8';
 $csvEncodingCustom = (string)($settings['CSV_ENCODING_CUSTOM'] ?? '');
 $destType = (string)($settings['DEST_TYPE'] ?? 'iblock');
-if (!in_array($destType, ['iblock', 'orm'], true)) $destType = 'iblock';
+if (!in_array($destType, ['iblock', 'hlblock', 'orm'], true)) $destType = 'iblock';
 $iblockId = (int)($settings['IBLOCK_ID'] ?? 0);
+$hlblockId = (int)($settings['HLBLOCK_ID'] ?? 0);
 $ormFile = (string)($settings['ORM_FILE'] ?? '');
 
 // разбираем сохраненный путь на имя файла и расширение
@@ -51,6 +52,21 @@ if (\Bitrix\Main\Loader::includeModule('iblock')) {
         $iblockGroups[(string)$iblock['IBLOCK_TYPE_ID']][] = [
             'ID' => (int)$iblock['ID'],
             'NAME' => $iblock['NAME'] . ' [' . $iblock['ID'] . ']',
+        ];
+    }
+}
+
+// highload-блоки (источники экспорта)
+$hlblocks = [];
+if (\Bitrix\Main\Loader::includeModule('highloadblock')) {
+    $rsHl = \Bitrix\Highloadblock\HighloadBlockTable::getList([
+        'select' => ['ID', 'NAME', 'TABLE_NAME'],
+        'order' => ['ID' => 'ASC'],
+    ]);
+    while ($hl = $rsHl->fetch()) {
+        $hlblocks[] = [
+            'ID' => (int)$hl['ID'],
+            'NAME' => (string)$hl['NAME'] . ' [' . (int)$hl['ID'] . ']',
         ];
     }
 }
@@ -94,6 +110,18 @@ if (\Bitrix\Main\Loader::includeModule('iblock')) {
                         <?php endforeach;?>
                     </select>
                     <div class="awz-allxls-row__desc"><?=Loc::getMessage('AWZ_ALLXLS_S_PROFILES_EDIT_SRC_IBLOCK_DESC')?></div>
+                </div>
+            </div>
+            <div class="awz-allxls-row" id="awz_allxls_profile_dest_hlblock_row" style="<?=$destType==='hlblock'?'':'display:none;'?>">
+                <div class="awz-allxls-row__label"><?=Loc::getMessage('AWZ_ALLXLS_S_PROFILES_EDIT_DEST_HLBLOCK') ?: 'Highload-блок'?></div>
+                <div class="awz-allxls-row__ctrl">
+                    <select class="awz-allxls-input awz-allxls-input--w" name="HLBLOCK_ID" id="AWZ_ALLXLS_PROFILE_HLBLOCK_ID">
+                        <option value=""><?=Loc::getMessage('AWZ_ALLXLS_S_PROFILES_EDIT_DEST_HLBLOCK_EMPTY') ?: '- выбрать highload-блок -'?></option>
+                        <?php foreach ($hlblocks as $item):?>
+                            <option value="<?=$item['ID']?>" <?=$hlblockId===$item['ID']?'selected':''?>><?=htmlspecialcharsbx($item['NAME'])?></option>
+                        <?php endforeach;?>
+                    </select>
+                    <div class="awz-allxls-row__desc"><?=Loc::getMessage('AWZ_ALLXLS_S_PROFILES_EDIT_SRC_HLBLOCK_DESC') ?: 'Highload-блок, из которого выгружаются записи (поля UF_*)'?></div>
                 </div>
             </div>
             <div class="awz-allxls-row" id="awz_allxls_profile_dest_orm_row" style="<?=$destType==='orm'?'':'display:none;'?>">

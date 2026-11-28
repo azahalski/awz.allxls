@@ -319,6 +319,28 @@ class ProfilesList extends IList implements IParams {
                 "ACTION"=>$this->getAdminList()->ActionRedirect($editFile.'&'.$this->type_profile.'=Y&step=4')
             );
         }
+        // копирование профиля: права как на создание (import_add/export_add)
+        if(
+            ($this->type_profile == 'export' && AccessController::can(0,ActionDictionary::ACTION_EXPORT_ADD))
+            ||
+            ($this->type_profile == 'import' && AccessController::can(0,ActionDictionary::ACTION_IMPORT_ADD))
+        ){
+            $actions[] = array(
+                "ICON"=>"copy",
+                "TEXT"=>'Копировать',
+                "TITLE"=>'Создать копию профиля',
+                "ACTION"=>"js:BX.ajax.runAction('awz:allxls.api.profiles.copy',{data:{id:".((int)self::$lastId)."
+                }}).then(function(res){
+                    var nid=res.data&&res.data.id;
+                    var f='awz_allxls_profiles_edit.php?lang=".LANG."&step=1';
+                    if(nid){f=f+'&ID='+nid;}
+                    window.location.href=f;
+                },function(res){
+                    var msg=(res.errors&&res.errors[0])?(res.errors[0].message||'Ошибка'):'Ошибка копирования';
+                    BX.alert(msg);
+                })"
+            );
+        }
         return $actions;
     }
 

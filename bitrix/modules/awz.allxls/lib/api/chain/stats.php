@@ -255,4 +255,33 @@ class Stats extends \Bitrix\Main\Engine\Controller {
     }
     return $service;
 }
+
+/**
+ * ID сущности-приемника из настроек профиля: для DEST_TYPE=hlblock —
+ * HLBLOCK_ID (highload-блок), иначе IBLOCK_ID (инфоблок/совместимость).
+ *
+ * @param array $settings настройки профиля
+ * @return int
+ */
+protected function profileEntityId(array $settings): int
+{
+    if ((string)($settings['DEST_TYPE'] ?? '') === 'hlblock') {
+        return (int)($settings['HLBLOCK_ID'] ?? 0);
+    }
+    return (int)($settings['IBLOCK_ID'] ?? 0);
+}
+
+/**
+ * Журнал изменений (History) работает с инфоблоками и Highload-блоками:
+ * снимок/восстановление элемента выполняет per-DEST_TYPE сервис
+ * (Historyiblock/Historyhlblock). Для остальных типов приемников
+ * журнал отключается.
+ */
+protected function historyEnabled(): bool
+{
+    if (!\Awz\Allxls\Services\History::enabled()) return false;
+    $settings = is_array($this->profileData['SETTINGS'] ?? null) ? $this->profileData['SETTINGS'] : [];
+    $destType = (string)($settings['DEST_TYPE'] ?? 'iblock');
+    return $destType === 'iblock' || $destType === 'hlblock';
+}
 }

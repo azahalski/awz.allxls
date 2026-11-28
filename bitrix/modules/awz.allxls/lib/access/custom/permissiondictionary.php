@@ -28,5 +28,7 @@ class PermissionDictionary
 	public const IMPORT_EDIT = "32";
 	public const IMPORT_DELETE = "34";
 	public const IMPORT_LOAD = "37";
+	public const HIST_VIEW = "40";
+	public const HIST_DELETE = "44";
 	/*awz.gen end - !!!nodelete*/
 }

@@ -7,6 +7,7 @@ use Bitrix\Iblock\PropertyTable;
 use Awz\Allxls\Logger;
 use Awz\Allxls\Helper\FastJsonReader;
 use Awz\Allxls\Helper\FastXmlReader;
+use Awz\Allxls\Services\ormexport;
 
 use PhpOffice\PhpSpreadsheet\Cell\Coordinate;
 
@@ -85,6 +86,7 @@ class ProfilesHelper {
     {
         $types = [
             'iblock' => Loc::getMessage('AWZ_ALLXLS_S_PROFILES_EDIT_DEST_TYPE_IBLOCK') ?: 'Инфоблок',
+            'hlblock' => Loc::getMessage('AWZ_ALLXLS_S_PROFILES_EDIT_DEST_TYPE_HLBLOCK') ?: 'Highload-блок',
             'orm' => Loc::getMessage('AWZ_ALLXLS_S_PROFILES_EDIT_DEST_TYPE_ORM') ?: 'ORM-сущность',
         ];
         $event = new \Bitrix\Main\Event('awz.allxls', 'onAwzAllxlsGetDestTypes', [
@@ -267,175 +269,31 @@ class ProfilesHelper {
 
         if($settings['DEST_TYPE']=='iblock' && Loader::includeModule('iblock')){
             $iblockId = (int)($settings['IBLOCK_ID'] ?? 0);
-            // базовые поля элемента
+            // группы полей инфоблока (поля элемента + свойства + цены/каталог):
+            // владелец списка — сервис сущности, хелпер только делегирует
             if($iblockId > 0){
-                $groups[] = [
-                    'NAME' => Loc::getMessage('AWZ_ALLXLS_API_PROFILES_FIELDS_BASE') ?: 'Поля',
-                    'ITEMS' => [
-                        ['ID' => 'ID', 'NAME' => 'Идентификатор'],
-                        ['ID' => 'XML_ID', 'NAME' => 'Внешний код'],
-                        ['ID' => 'NAME', 'NAME' => 'Название'],
-                        ['ID' => 'ACTIVE', 'NAME' => 'Активность'],
-                        ['ID' => 'CODE', 'NAME' => 'Символьный код'],
-                        ['ID' => 'SORT', 'NAME' => 'Сортировка'],
-                        ['ID' => 'PREVIEW_TEXT', 'NAME' => 'Описание для анонса'],
-                        ['ID' => 'PREVIEW_TEXT_TYPE', 'NAME' => 'Тип описания для анонса (text/html)'],
-                        ['ID' => 'DETAIL_TEXT', 'NAME' => 'Детальное описание'],
-                        ['ID' => 'DETAIL_TEXT_TYPE', 'NAME' => 'Тип детального описания (text/html)'],
-                        ['ID' => 'IBLOCK_SECTION', 'NAME' => 'Раздел'],
-                        ['ID' => 'IBLOCK_SECTION_PARENT', 'NAME' => 'Родительский раздел'],
-                        ['ID' => 'CATEGORY_PATH', 'NAME' => 'Путь разделов из categoryId (category_path)'],
-                        ['ID' => 'PREVIEW_PICTURE', 'NAME' => 'Картинка анонса'],
-                        ['ID' => 'DETAIL_PICTURE', 'NAME' => 'Детальная картинка']
-                    ],
-                ];
-
-                $props = [];
-
-                // Получаем свойства инфоблока через ORM-класс PropertyTable (D7)
-                $propertyIterator = PropertyTable::getList([
-                    'select' => ['*'],
-                    'filter' => [
-                        '=IBLOCK_ID' => $iblockId,
-                        '=ACTIVE' => 'Y',
-                        //'=PROPERTY_TYPE' => PropertyTable::TYPE_STRING // Соответствует старому типу 'S'
-                    ],
-                    'order' => ['SORT' => 'ASC', 'ID' => 'ASC']
-                ]);
-
-                while ($prop = $propertyIterator->fetch()) {
-
-                    if(!in_array($prop['PROPERTY_TYPE'], [
-                        PropertyTable::TYPE_STRING, PropertyTable::TYPE_NUMBER,
-                        PropertyTable::TYPE_LIST, PropertyTable::CHECKBOX, PropertyTable::LISTBOX,
-                        PropertyTable::TYPE_ELEMENT, PropertyTable::TYPE_SECTION,
-                        PropertyTable::TYPE_FILE
-                    ])){
-                        continue;
-                    }
-
-                    if ($prop['CODE']) {
-                        $prop['ORIGINAL_ID'] = $prop['ID'];
-                        $prop['ID'] = 'PROPERTY_' . $prop['CODE'];
-                        $prop['NAME'] = $prop['PROPERTY_TYPE'].': '.$prop['NAME'] . ' [' . $prop['CODE'] . ']';
-                    }
-
-                    $props[] = $prop;
+                $groups = array_merge($groups, self::getServiceFieldGroups('iblockexport', $iblockId));
+            }
+        } elseif ($settings['DEST_TYPE'] === 'hlblock') {
+            // поля highload-блока (UF_*): сборка в билдере, его же использует
+            // сервис экспорта hlblockexport
+            $hlId = (int)($settings['HLBLOCK_ID'] ?? 0);
+            if ($hlId > 0) {
+                $groups = array_merge($groups, self::buildHlblockFieldGroups($hlId));
+            }
+        } elseif ($settings['DEST_TYPE'] === 'orm') {
+            // поля ORM-сущности: класс задается файлом ORM_FILE,
+            // список полей собирает сервис экспорта ormexport
+            $ormFile = trim(str_replace('\\', '/', (string)($settings['ORM_FILE'] ?? '')));
+            if ($ormFile !== '') {
+                try {
+                    $service = \Bitrix\Main\DI\ServiceLocator::getInstance()->get('awz.allxls.ormexport');
+                } catch (\Throwable $e) {
+                    $service = class_exists(\Awz\Allxls\Services\ormexport::class)
+                        ? new \Awz\Allxls\Services\ormexport() : null;
                 }
-                if ($props) {
-                    $groups[] = [
-                        'NAME' => Loc::getMessage('AWZ_ALLXLS_API_PROFILES_FIELDS_PROPS') ?: 'Свойства',
-                        'ITEMS' => $props,
-                    ];
-                }
-
-                // цены торгового каталога: типы цен берутся с системы (модуль catalog)
-                if (Loader::includeModule('catalog')) {
-                    $priceItems = [];
-                    $priceIterator = \CCatalogGroup::GetList(
-                        ['SORT' => 'ASC', 'ID' => 'ASC'],
-                        [],
-                        false,
-                        false,
-                        ['ID', 'NAME', 'NAME_LANG', 'SORT']
-                    );
-                    while ($priceType = $priceIterator->Fetch()) {
-                        $priceTypeId = (int)$priceType['ID'];
-                        $name = (string)($priceType['NAME_LANG'] ?? '') !== ''
-                            ? (string)$priceType['NAME_LANG']
-                            : (string)$priceType['NAME'];
-                        $title = 'Цена: ' . $name . ' [' . $priceTypeId . ']';
-                        $priceItems[] = [
-                            'ID' => 'CATALOG_PRICE_' . $priceTypeId,
-                            'NAME' => $title,
-                        ];
-                        // валюта цены (обязательна для \CPrice; если не задана —
-                        // берется базовая валюта модуля торгового каталога)
-                        $priceItems[] = [
-                            'ID' => 'CATALOG_PRICE_' . $priceTypeId . '_CURRENCY',
-                            'NAME' => 'Валюта ' . $title,
-                        ];
-                    }
-                    if ($priceItems) {
-                        $groups[] = [
-                            'NAME' => Loc::getMessage('AWZ_ALLXLS_API_PROFILES_FIELDS_PRICES') ?: 'Цены',
-                            'ITEMS' => $priceItems,
-                        ];
-                    }
-
-                    // каталожные поля товара (b_catalog_product)
-                    $catalogItems = [];
-                    foreach ([
-                        'WEIGHT' => 'Вес',
-                        'WIDTH' => 'Ширина',
-                        'LENGTH' => 'Длина',
-                        'HEIGHT' => 'Высота',
-                        'QUANTITY' => 'Остаток',
-                        'QUANTITY_RESERVED' => 'Зарезервированный остаток',
-                        'MEASURE' => 'Единица измерения',
-                        'VAT_ID' => 'Ставка НДС',
-                        'VAT_INCLUDED' => 'НДС включен в цену (Y/N)',
-                        'CAN_BUY_ZERO' => 'Разрешить покупку при нуле (Y/N)',
-                        'NEGATIVE_AMOUNT_TRACE' => 'Разрешить отрицательный остаток (Y/N)',
-                        'QUANTITY_TRACE' => 'Включен количественный учет (Y/N)',
-                        'PURCHASING_PRICE' => 'Закупочная цена',
-                        'PURCHASING_CURRENCY' => 'Валюта закупочной цены',
-                    ] as $fieldCode => $fieldTitle) {
-                        $catalogItems[] = [
-                            'ID' => 'CATALOG_' . $fieldCode,
-                            'NAME' => 'Каталог: ' . $fieldTitle,
-                        ];
-                    }
-                    $groups[] = [
-                        'NAME' => Loc::getMessage('AWZ_ALLXLS_API_PROFILES_FIELDS_CATALOG') ?: 'Каталог',
-                        'ITEMS' => $catalogItems,
-                    ];
-
-                    // UF-поля товара (b_catalog_product), например UF_PRODUCT_GROUP
-                    $ufItems = [];
-                    $ufIterator = \CUserTypeEntity::GetList(
-                        [],
-                        ['ENTITY_ID' => 'PRODUCT']
-                    );
-                    while ($uf = $ufIterator->Fetch()) {
-                        if (!$uf['FIELD_NAME']) continue;
-                        $title = (string)($uf['EDIT_FORM_LABEL'] ?? '') !== ''
-                            ? $uf['EDIT_FORM_LABEL']
-                            : $uf['FIELD_NAME'];
-                        $ufItems[] = [
-                            'ID' => 'CATALOG_' . $uf['FIELD_NAME'],
-                            'NAME' => 'Каталог: ' . $title . ' [' . $uf['FIELD_NAME'] . ']',
-                        ];
-                    }
-                    if ($ufItems) {
-                        $groups[] = [
-                            'NAME' => Loc::getMessage('AWZ_ALLXLS_API_PROFILES_FIELDS_CATALOG_UF') ?: 'Каталог (UF-поля)',
-                            'ITEMS' => $ufItems,
-                        ];
-                    }
-
-                    // остатки по конкретным складам (b_catalog_store_product):
-                    // CATALOG_STORE_<ID> — целевой остаток на складе
-                    $storeItems = [];
-                    foreach (self::getStores() as $store) {
-                        $storeTitle = trim((string)($store['TITLE'] ?? ''));
-                        if ($storeTitle === '') {
-                            $storeTitle = trim((string)($store['CODE'] ?? ''));
-                        }
-                        if ($storeTitle === '') {
-                            $storeTitle = (string)$store['ID'];
-                        }
-                        $storeItems[] = [
-                            'ID' => 'CATALOG_STORE_' . (int)$store['ID'],
-                            'NAME' => 'Остаток на складе: ' . $storeTitle . ' [' . (int)$store['ID'] . ']',
-                        ];
-                    }
-                    if ($storeItems) {
-                        $groups[] = [
-                            'NAME' => Loc::getMessage('AWZ_ALLXLS_API_PROFILES_FIELDS_STORES') ?: 'Склады',
-                            'ITEMS' => $storeItems,
-                        ];
-                    }
+                if ($service && method_exists($service, 'getFields')) {
+                    $groups = array_merge($groups, (array)$service->getFields($ormFile));
                 }
             }
         }
@@ -487,6 +345,63 @@ class ProfilesHelper {
 
         return $groups;
     }
+
+    /**
+     * Группы полей сущности из сервиса-источника (владелец списка полей —
+     * сервис, у экспортных сервисов метод buildFieldGroups(entityId)).
+     *
+     * @param string $destType суффикс сервиса (iblockexport, ...)
+     * @param int   $entityId  ID сущности
+     * @return array
+     */
+    public static function getServiceFieldGroups(string $destType, int $entityId): array
+    {
+        try {
+            $service = \Bitrix\Main\DI\ServiceLocator::getInstance()->get('awz.allxls.'.$destType);
+            if ($service && method_exists($service, 'buildFieldGroups')) {
+                return (array)$service->buildFieldGroups($entityId);
+            }
+        } catch (\Throwable $e) {
+            // сервис не зарегистрирован — фолбэк на прямую инстанцию
+        }
+        try {
+            $class = '\\Awz\\Allxls\\Services\\'.$destType;
+            if (class_exists($class) && method_exists($class, 'buildFieldGroups')) {
+                return (array)(new $class())->buildFieldGroups($entityId);
+            }
+        } catch (\Throwable $e) {
+            // нет сервиса — пустой список
+        }
+        return [];
+    }
+
+    /**
+     * Группы полей highload-блока (UF_*): список собирает сервис-приемник
+     * \Awz\Allxls\Services\hlblock; каталожных полей и свойств нет.
+     *
+     * @param int $hlId ID highload-блока
+     * @return array
+     */
+    public static function buildHlblockFieldGroups(int $hlId): array
+    {
+        $groups = [];
+        if ($hlId <= 0 || !Loader::includeModule('highloadblock')) {
+            return $groups;
+        }
+        $items = [
+            ['ID' => 'ID', 'NAME' => 'Идентификатор записи'],
+        ];
+        $hlItems = \Awz\Allxls\Services\hlblock::getProfileFieldItems((string)$hlId);
+        foreach ($hlItems as $hlItem) {
+            $items[] = $hlItem;
+        }
+        $groups[] = [
+            'NAME' => Loc::getMessage('AWZ_ALLXLS_API_PROFILES_FIELDS_HLBLOCK') ?: 'Highload-блок',
+            'ITEMS' => $items,
+        ];
+        return $groups;
+    }
+
     /**
      * Готовые значения времени жизни кеша внешнего источника (сек => название)
      */
@@ -978,6 +893,50 @@ class ProfilesHelper {
             try { $reader->close(); } catch (\Throwable $e) {}
         }
         return $result;
+    }
+
+    /**
+     * Сигнатура файла (путь + mtime + размер) для кеша дерева категорий:
+     * дерево пересобирается только при изменении файла, а не на каждый
+     * вызов шага 3 / старта импорта (два полных прохода по одному файлу).
+     */
+    public static function catTreeSig(string $absPath): string
+    {
+        if (!is_file($absPath)) {
+            return '';
+        }
+        clearstatcache(true, $absPath);
+        return md5($absPath.'|'.(@filemtime($absPath) ?: 0).'|'.(@filesize($absPath) ?: 0));
+    }
+
+    /**
+     * Дерево категорий с кешем по сигнатуре файла в SETTINGS.CAT_TREE.SIG.
+     * Файл не менялся с прошлой постройки — карта берется из настроек профиля
+     * без полного скана файла. При постройке SIG записывается в CAT_TREE.
+     *
+     * @param string $absPath абсолютный путь к файлу
+     * @param string $catPath путь до элементов категорий
+     * @param array $settings настройки профиля (по ссылке — обновляет CAT_TREE)
+     * @return array{path: string, map: array, cached: bool}
+     */
+    public static function buildCategoryTreeCached(string $absPath, string $catPath, array &$settings): array
+    {
+        $catTree = is_array($settings['CAT_TREE'] ?? null) ? $settings['CAT_TREE'] : [];
+        $sig = self::catTreeSig($absPath);
+        if ($sig !== ''
+            && (string)($catTree['SIG'] ?? '') === $sig
+            && is_array($catTree['MAP'] ?? null)) {
+            return ['path' => (string)($catTree['PATH'] ?? $catPath), 'map' => $catTree['MAP'], 'cached' => true];
+        }
+        $tree = self::buildCategoryTree($absPath, $catPath);
+        $settings['CAT_TREE'] = [
+            'PATH' => $catPath,
+            'MAP' => $tree['map'],
+            'BUILT' => date('Y-m-d H:i:s'),
+            'SIG' => $sig,
+        ];
+        $tree['cached'] = false;
+        return $tree;
     }
 
     /**

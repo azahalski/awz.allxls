@@ -13,6 +13,7 @@ class ComponentConfig extends ConfigPermissions
 	protected const SECTION_PROFILE = "PROFILE";
 	protected const SECTION_EXPORT = "EXPORT";
 	protected const SECTION_IMPORT = "IMPORT";
+	protected const SECTION_HIST = "HIST";
     /*awz.gen end - !!!nodelete*/
 
     public const COMPONENT_NAME = 'awz:allxls.config.permissions';

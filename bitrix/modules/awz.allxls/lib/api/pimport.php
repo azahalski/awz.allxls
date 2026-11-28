@@ -15,6 +15,8 @@ use Awz\Allxls\Helper\FastJsonReader;
 use Awz\Allxls\Helper\ProfilesHelper;
 use Awz\Allxls\Logger;
 use Awz\Allxls\Handlers;
+use Awz\Allxls\Services\History;
+use Awz\Allxls\Tables\HistoryTable;
 use PhpOffice\PhpSpreadsheet\Reader\IReadFilter;
 
 require_once($_SERVER['DOCUMENT_ROOT'].'/bitrix/modules/main/classes/general/csv_data.php');
@@ -50,6 +52,9 @@ class SkipRowSignal extends \RuntimeException
  * Экшен: awz:allxls.api.pimport.import
  */
 class Pimport extends Chain\Rules {
+
+    /** @var int максимум хешей профиля для набора в памяти (HASH_MEM_CACHE=Y): сверх — дедуп запросами в БД */
+    public const HASH_MEM_MAX_ROWS = 200000;
 
 
 
@@ -94,6 +99,9 @@ class Pimport extends Chain\Rules {
     /** @var array байтовая позиция курсора XML-ридера по листам (коммится в PROCESS.XML_POS при сдвиге курсора строки) */
     protected array $xmlPosMap = [];
 
+    /** @var array курсор пошагового скана итогов XML-листов (PROCESS.SHEET_SCAN: sheet => {pos, stack, count, done}) */
+    protected array $sheetScanMap = [];
+
     /** @var int байтовая позиция после последнего прочитанного элемента (не закоммичена) */
     protected int $xmlPosPending = 0;
 
@@ -117,6 +125,17 @@ class Pimport extends Chain\Rules {
 
     /** @var bool хеш строки только по задействованным колонкам (INCLUDE=Y и есть сопоставления) */
     protected bool $hashUsedColumns = false;
+
+    /** @var int маркер текущего прогона (unix ts старта, = PROCESS.RUN_STARTED и RUN_ID журнала) */
+    protected int $currentRunId = 0;
+
+    /** @var bool фаза финализации: пошаговая обработка опций «после завершения
+     * импорта» (очистка устаревших элементов, свойство по завершении) —
+     * курсоры в PROCESS.FINISH_* */
+    protected bool $finishPhase = false;
+
+    /** @var int лимит времени одного шага финализации, сек */
+    protected const FINISH_STEP_TIME_LIMIT = 20;
 
     /** @var string хеш финальных значений полей элемента: вычисляется в processItem
      * после поиска элемента и сборки загрузки (режим new/update, макросы #ENTITY_*#,
@@ -142,6 +161,9 @@ class Pimport extends Chain\Rules {
     public function __construct(Request $request = null)
     {
         \Bitrix\Main\Loader::includeModule('awz.allxls');
+        // модули-приемники: классы старого ядра (CIBlockElement и т.п.)
+        // доступны только после загрузки модуля
+        \Bitrix\Main\Loader::includeModule('iblock');
         parent::__construct($request);
     }
 
@@ -153,6 +175,34 @@ class Pimport extends Chain\Rules {
         }
 
         parent::init();
+    }
+
+    /**
+     * Проверка прав модуля перед действием: запуск импорта и
+     * изменение параметров прогона — только оператор с правом
+     * LOAD (запуск) или EDIT (параметры/завершение).
+     *
+     * @param \Bitrix\Main\Engine\Action $action
+     * @return bool
+     */
+    protected function processBeforeAction(\Bitrix\Main\Engine\Action $action)
+    {
+        $name = (string)$action->getName();
+        if ($name === 'forward') return parent::processBeforeAction($action);
+
+        $allowed = [
+            ActionDictionary::ACTION_IMPORT_LOAD,
+            ActionDictionary::ACTION_IMPORT_EDIT,
+        ];
+        $ok = false;
+        foreach ($allowed as $code) {
+            if (AccessController::can(0, $code)) { $ok = true; break; }
+        }
+        if (!$ok) {
+            $this->addError(new \Bitrix\Main\Error('Доступ запрещен', 'ACCESS_DENIED'));
+            return false;
+        }
+        return parent::processBeforeAction($action);
     }
 
     public function configureActions()
@@ -193,7 +243,9 @@ class Pimport extends Chain\Rules {
         // Запись состояния в базу — раз в 30 сек (ресурсы БД), курсор при
         // обрыве восстановится с потерей максимум 30 сек (строки докатываются
         // по дедупу хешей)
-        $this->isCronRun = ($fromCron === 'Y');
+        // cron-контекст определяется по окружению, а не по параметру запроса
+        // (fromCron от клиента не доверяем)
+        $this->isCronRun = (PHP_SAPI === 'cli');
         if ($this->isCronRun) {
             $this->stateSaveInterval = 30.0;
         }
@@ -201,11 +253,15 @@ class Pimport extends Chain\Rules {
         // профиль, выполняемый cron-процессом, может обрабатывать только сам cron
         if (!$this->cronRunGuard($id, $fromCron === 'Y')) return null;
 
-        // новый запуск: обнуляем состояние и накопленную статистику импорта
+        // зачистка временных копий источников при КАЖДОМ старте импорта
+        // (3 последних на профиль + активные копии состояний; дешевый
+        // скан одной папки) — папка /upload/tmp/awz.allxls не растет
+        $this->cleanupTmpDir();
+
+        // новый запуск: обнуляем состояние и накопленную статистику импорта,
+        // заодно чистим временные копии источников (3 последних на профиль)
         if ($reset) {
             $this->resetState($id);
-            // заодно чистим временные копии источников (3 последних на профиль)
-            $this->cleanupTmpDir();
         }
 
         // если max_execution_time хостинга жесткий (set_time_limit не работает),
@@ -217,11 +273,31 @@ class Pimport extends Chain\Rules {
         }
 
         // максимальное время работы скрипта: с запасом поверх лимита хита,
-        // чтобы успеть корректно сохранить состояние
-        $scriptLimit = $maxExecutionTime > 0 ? $maxExecutionTime : ($hitTimeLimit > 0 ? $hitTimeLimit + 10 : 0);
+        // чтобы успеть корректно сохранить состояние.
+        // В cron-прогоне (CLI) PHP-лимит не ставим вовсе (set_time_limit(0)):
+        // контрольные точки времени хита проверяются модулем самостоятельно,
+        // а жесткий PHP-лимит убивал процесс посреди длинной строки
+        // (fatal 'Maximum execution time ... exceeded' в fastxmlreader);
+        // в браузерных прогонах лимит остается как раньше
+        $scriptLimit = ($maxExecutionTime > 0 ? $maxExecutionTime : ($hitTimeLimit > 0 ? $hitTimeLimit + 10 : 0));
+        if ($this->isCronRun) {
+            $scriptLimit = 0;
+        }
+        if ($scriptLimit > 0) $scriptLimit += 30;
         if ($scriptLimit > 0) {
             if (function_exists('set_time_limit')) @set_time_limit($scriptLimit);
             if (function_exists('ini_set')) @ini_set('max_execution_time', (string)$scriptLimit);
+            // повторная проверка фактического лимита: если хостинг не дал поднять
+            // max_execution_time (set_time_limit/ini_set молча не сработали) —
+            // корректируем время хита под реальное значение, чтобы процесс
+            // не был убит до сохранения состояния
+            $iniEffective = (int)ini_get('max_execution_time');
+            if ($iniEffective > 0 && $iniEffective < $scriptLimit) {
+                $hitTimeLimit = min($hitTimeLimit, max(10, $iniEffective - 15));
+            }
+        } else {
+            if (function_exists('set_time_limit')) @set_time_limit(0);
+            if (function_exists('ini_set')) @ini_set('max_execution_time', '0');
         }
 
         $hitStart = microtime(true);
@@ -247,7 +323,30 @@ class Pimport extends Chain\Rules {
                 $baseTime = (float)($st['PROCESS']['TOTAL_TIME'] ?? 0);
                 $basePeakMem = (float)($st['PROCESS']['PEAK_MEM'] ?? 0);
                 $startProcessed = (int)($st['PROCESS']['PROCESSED'] ?? 0);
-                $baseSvcTimes = is_array($st['PROCESS']['SVC_TIME'] ?? null) ? $st['PROCESS']['SVC_TIME'] : [];
+            $baseSvcTimes = is_array($st['PROCESS']['SVC_TIME'] ?? null) ? $st['PROCESS']['SVC_TIME'] : [];
+        }
+
+        // маркер запуска для журнала изменений: unix ts старта прогона
+        // (режим хранения журнала «по запускам» группирует записи по нему)
+        $runStarted = 0;
+        if ($profileRow && is_array($profileRow['SETTINGS'] ?? null)) {
+            $runStarted = (int)($profileRow['SETTINGS']['PROCESS']['RUN_STARTED'] ?? 0);
+        }
+        if ($reset || $runStarted <= 0) {
+            $runStarted = time();
+        }
+        $this->currentRunId = $runStarted;
+        \Awz\Allxls\Services\History::setRunId((string)$runStarted);
+        }
+
+        // фаза финализации: профиль уже завершен (DONE), но опции «после
+        // завершения импорта» не доделаны (цепочка хитов оборвалась) —
+        // продолжаем пошагово, файл источника перечитывать не нужно
+        if ($profileRow && !$reset) {
+            $pSettings = is_array($profileRow['SETTINGS'] ?? null) ? $profileRow['SETTINGS'] : [];
+            $pProcess = is_array($pSettings['PROCESS'] ?? null) ? $pSettings['PROCESS'] : [];
+            if ((string)($pProcess['DONE'] ?? '') === 'Y' && $this->finishPending($pSettings)) {
+                $this->finishPhase = true;
             }
         }
 
@@ -257,13 +356,47 @@ class Pimport extends Chain\Rules {
             // даст элемент без хеша (дубль на следующем прогоне)
             $margin = 2.0;
             if ($hitTimeLimit > 0 && (microtime(true) - $hitStart) >= ($hitTimeLimit - $margin)) break;
+
+            if ($this->finishPhase) {
+                // шаг финализации: батч устаревших элементов / порция установки
+                // свойства — курсорами по ID оставшихся элементов
+                // (фильтр >ID курсора + TIMESTAMP_X <= порога старта минус 60 сек)
+                $stepDeadline = microtime(true) + self::FINISH_STEP_TIME_LIMIT;
+                if ($hitTimeLimit > 0) {
+                    $stepDeadline = min($stepDeadline, $hitStart + $hitTimeLimit);
+                }
+                $step = $this->finishStep($id, $logErrors, $stepDeadline);
+                if ($step === null) {
+                    $this->flushTouchQueue();
+                    return null;
+                }
+                $last = $step;
+                if (!empty($step['done'])) break;
+                if ($hitTimeLimit > 0 && (microtime(true) - $hitStart) >= $hitTimeLimit) break;
+                continue;
+            }
+
             $step = $this->importStep($id, $logErrors);
             if ($step === null) {
                 // ошибка шага (addError уже вызвана)
+                $this->flushTouchQueue();
                 return null;
             }
             $last = $step;
-            if (!empty($step['done'])) break;
+            if (!empty($step['done'])) {
+                // файл обработан: включаем фазу финализации — опции «после
+                // завершения импорта» драбатываются пошагово в той же цепочке
+                // хитов (done возвращается только после их завершения)
+                $finRow = ProfilesTable::getById($id)->fetch();
+                $finSettings = is_array($finRow['SETTINGS'] ?? null) ? $finRow['SETTINGS'] : [];
+                if ($this->finishPending($finSettings)) {
+                    $this->finishPhase = true;
+                    $step['done'] = false;
+                    $last = $step;
+                    continue;
+                }
+                break;
+            }
             // периодический дамп статистики: при долгом cron-хите (CRON_HIT_TIME=0
             // — обработка до завершения за один вызов) прогресс виден в интерфейсе
             if ((microtime(true) - $this->lastStatsDump) >= 30) {
@@ -279,13 +412,18 @@ class Pimport extends Chain\Rules {
                     $baseSvcTimes
                 );
             }
-            // режим «по одному элементу»: одна строка за запрос,
-            // следующий элемент — по кнопке клиента
-            if ($this->stepByStep) break;
+            // режим «по одному элементу»: за запрос обрабатывается один реальный
+            // элемент — пропущенные строки (по хешу/правилам/пустые/не найден)
+            // докатываются в рамках того же запроса, следующий элемент —
+            // по кнопке клиента
+            if ($this->stepByStep && empty($step['skip'])) break;
             if ($hitTimeLimit > 0 && (microtime(true) - $hitStart) >= $hitTimeLimit) break;
         }
 
         if ($last !== null) {
+            // батч-обновление даты пропущенных по хешу элементов (SQL-режим touch):
+            // один UPDATE ... IN на очередь хита — в конце хита, до финальной статистики
+            $this->flushTouchQueue();
             // параметры нагрузки сервера + скорость обработки за хит
             $elapsed = microtime(true) - $hitStart;
             $totalTime = $baseTime + $elapsed;
@@ -306,6 +444,7 @@ class Pimport extends Chain\Rules {
                 [
                     'profile_id' => $id,
                     'rows_in_hit' => $rowsInHit,
+                    'hit_time_limit' => $hitTimeLimit,
                     'elapsed_sec' => round($elapsed, 2),
                     'hit_rps' => round(($elapsed > 0 && $rowsInHit > 0) ? $rowsInHit / $elapsed : 0.0, 2),
                     'memory_peak_mb' => $peakMax,
@@ -346,10 +485,11 @@ class Pimport extends Chain\Rules {
                     $st['PROCESS']['CRON_ALIVE'] = time();
                 }
                 // время старта текущего прогона: UI показывает общее время
-                // (в т.ч. паузы между cron-вызовами) как elapsed от этой метки
+                // (в т.ч. паузы между cron-вызовами) как elapsed от этой метки;
+                // метка уже вычислена на старте хита (совпадает с RUN_ID журнала)
                 $runStarted = (int)($st['PROCESS']['RUN_STARTED'] ?? 0);
                 if ($reset || $runStarted <= 0) {
-                    $st['PROCESS']['RUN_STARTED'] = time();
+                    $st['PROCESS']['RUN_STARTED'] = ($this->currentRunId > 0) ? $this->currentRunId : time();
                 }
                 $st['PROCESS']['PEAK_MEM'] = $peakMax;
                 // накопленное время методов сервиса — общее время всего импорта
@@ -370,15 +510,357 @@ class Pimport extends Chain\Rules {
                 if (!empty($last['done'])) {
                     // сброс кеша инфоблока после завершения импорта
                     $this->clearIblockCache($id, $st);
-                    // установка значения свойства элементам (опция финализации)
-                    $this->applyFinishProp($id, $st);
-                    // планирование очистки устаревших элементов (агент)
+                    // заодно чистим временные копии других профилей
+                    $this->cleanupTmpDir();
+                } elseif ($this->finishPhase) {
+                    // фаза финализации не завершена в этом хите — страховочный
+                    // агент дочистит устаревшие элементы, если цепочка оборвется
                     $this->scheduleFinishClean($id, $st);
                 }
             }
         }
 
         return $last;
+    }
+
+    /**
+     * Ожидают ли обработки опции «после завершения импорта»
+     * (очистка устаревших элементов и/или свойство по завершении):
+     * iblock-профиль с хотя бы одной заданной опцией и незавершенной
+     * фазой финализации (PROCESS.FINISH_DONE != 'Y').
+     *
+     * @param array $settings настройки профиля
+     * @return bool
+     */
+    protected function finishPending(array $settings): bool
+    {
+        if ((string)($settings['DEST_TYPE'] ?? '') !== 'iblock') return false;
+        $process = is_array($settings['PROCESS'] ?? null) ? $settings['PROCESS'] : [];
+        if ((string)($process['FINISH_DONE'] ?? '') === 'Y') return false;
+        $mode = (string)($settings['FINISH_CLEAN_MODE'] ?? '');
+        if (in_array($mode, ['deactivate', 'delete'], true)) return true;
+        $propCode = strtoupper(trim((string)($settings['FINISH_SET_PROP_CODE'] ?? '')));
+        $propCode = preg_replace('/^PROPERTY_/', '', $propCode);
+        return $propCode !== '';
+    }
+
+    /**
+     * Порог времени фазы финализации (unix ts): минимум времени старта
+     * завершенных прогонов охвата (RUN_STARTED) минус 60 сек — элементы,
+     * обновленные незадолго до старта прогона, устаревшими не считаются.
+     * Значение фиксируется в PROCESS.FINISH_TS (стабильность между шагами).
+     *
+     * @param int $id ID профиля
+     * @param array $settings настройки профиля
+     * @return int unix ts порога (0 — порог не определен)
+     */
+    protected function finishThresholdTs(int $id, array $settings): int
+    {
+        $process = is_array($settings['PROCESS'] ?? null) ? $settings['PROCESS'] : [];
+        $ts = (int)($process['FINISH_TS'] ?? 0);
+        if ($ts > 0) return $ts;
+        $iblockId = (int)($settings['IBLOCK_ID'] ?? 0);
+        $scope = (string)($settings['FINISH_CLEAN_SCOPE'] ?? 'profile');
+        $scopeSection = ($scope === 'section') ? (int)($this->profileData['SECTION_ID'] ?? 0) : null;
+        $base = \Awz\Allxls\Services\iblock::getFinishStartedThreshold($id, $scopeSection, $iblockId);
+        if ($base <= 0) $base = (int)($process['RUN_STARTED'] ?? 0);
+        $ts = $base > 0 ? $base - 60 : 0;
+        $this->persistFinishState($id, ['FINISH_TS' => $ts]);
+        return $ts;
+    }
+
+    /**
+     * Сохранение курсоров/порога фазы финализации в PROCESS профиля
+     * (в БД и в pendingState — чтобы финальная запись состояния хита
+     * не затерла курсоры).
+     *
+     * @param int $id ID профиля
+     * @param array $keys значения ключей PROCESS для записи
+     */
+    protected function persistFinishState(int $id, array $keys): void
+    {
+        try {
+            $row = ProfilesTable::getById($id)->fetch();
+            if (!$row) return;
+            $settings = is_array($row['SETTINGS'] ?? null) ? $row['SETTINGS'] : [];
+            if (!is_array($settings['PROCESS'] ?? null)) $settings['PROCESS'] = [];
+            foreach ($keys as $k => $v) $settings['PROCESS'][$k] = $v;
+            ProfilesTable::update($id, ['SETTINGS' => $settings]);
+            $this->pendingState = $settings['PROCESS'];
+            if ($this->profileHitCacheId === $id && $this->profileHitCache !== null) {
+                $this->profileHitCache['SETTINGS'] = $settings;
+            }
+        } catch (\Throwable $e) {
+            Logger::warning('Не сохранен курсор фазы финализации импорта', [
+                'profile_id' => $id,
+                'error' => $e->getMessage(),
+            ]);
+        }
+    }
+
+    /**
+     * Один шаг фазы финализации импорта: пошаговая обработка опций «после
+     * завершения импорта» курсорами по ID оставшихся элементов.
+     *  - очистка устаревших элементов (FINISH_CLEAN_MODE): фильтр
+     *    IBLOCK_ID + >ID (курсор FINISH_CLEAN_LAST_ID) + TIMESTAMP_X <=
+     *    порога (минимум времени старта завершенных прогонов охвата
+     *    минус 60 сек);
+     *  - свойство по завершении (FINISH_SET_PROP_CODE): тот же порог,
+     *    курсор FINISH_PROP_LAST_ID.
+     * Шаг ограничен по времени (FINISH_STEP_TIME_LIMIT); курсоры
+     * сохраняются в PROCESS после каждого батча (устойчивость к обрывам).
+     * Сначала дочищается очистка, затем ставится свойство.
+     *
+     * @param int $id ID профиля
+     * @param bool $logErrors писать ошибки в журнал Битрикса
+     * @param float $deadline дедлайн шага (microtime; 0 — свой лимит времени)
+     * @return array|null ответ шага: done=true — обе подфазы завершены
+     */
+    protected function finishStep(int $id, bool $logErrors = false, float $deadline = 0.0)
+    {
+        $row = ProfilesTable::getById($id)->fetch();
+        if (!$row) {
+            $this->addError(new \Bitrix\Main\Error(
+                Loc::getMessage('AWZ_ALLXLS_API_PROFILES_NOT_FOUND'),
+                'NOT_FOUND'
+            ));
+            return null;
+        }
+        $settings = is_array($row['SETTINGS'] ?? null) ? $row['SETTINGS'] : [];
+        $process = is_array($settings['PROCESS'] ?? null) ? $settings['PROCESS'] : [];
+        $statsView = is_array($process['STATS_VIEW'] ?? null) ? $process['STATS_VIEW'] : [];
+        $processed = (int)($process['PROCESSED'] ?? 0);
+
+        $iblockId = (int)($settings['IBLOCK_ID'] ?? 0);
+        $thresholdTs = $this->finishThresholdTs($id, $settings);
+        $mode = (string)($settings['FINISH_CLEAN_MODE'] ?? '');
+        $propCode = strtoupper(trim((string)($settings['FINISH_SET_PROP_CODE'] ?? '')));
+        $propCode = preg_replace('/^PROPERTY_/', '', $propCode);
+        $propValue = (string)($settings['FINISH_SET_PROP_VALUE'] ?? '');
+        $scopeSection = ((string)($settings['FINISH_CLEAN_SCOPE'] ?? 'profile') === 'section')
+            ? (int)($row['SECTION_ID'] ?? 0) : null;
+        $historyOn = \Awz\Allxls\Services\History::enabled();
+
+        $deadline = $deadline > 0 ? $deadline : microtime(true) + self::FINISH_STEP_TIME_LIMIT;
+        $timeLimited = false;
+
+        // --- подфаза 1: очистка устаревших элементов ---
+        $cleanDone = (string)($process['FINISH_CLEAN_DONE'] ?? '') === 'Y';
+        if (!$cleanDone) {
+            if (!in_array($mode, ['deactivate', 'delete'], true) || $iblockId <= 0 || $thresholdTs <= 0) {
+                // опция не задана или порог не определен — подфаза завершена
+                $cleanDone = true;
+                $this->persistFinishState($id, ['FINISH_CLEAN_DONE' => 'Y']);
+            } else {
+                $lastId = (int)($process['FINISH_CLEAN_LAST_ID'] ?? 0);
+                $threshold = \Bitrix\Main\Type\DateTime::createFromTimestamp($thresholdTs);
+                $filter = [
+                    'IBLOCK_ID' => $iblockId,
+                    '<=TIMESTAMP_X' => $threshold,
+                    '>ID' => $lastId,
+                ];
+                if ($mode === 'deactivate') $filter['ACTIVE'] = 'Y';
+                $ok = 0;
+                $fail = 0;
+                $cnt = 0;
+                while (microtime(true) < $deadline) {
+                    $res = \CIBlockElement::GetList(
+                        ['ID' => 'ASC'], $filter, false, ['nTopCount' => 500], ['ID']
+                    );
+                    $ids = [];
+                    while ($el = $res->Fetch()) $ids[] = (int)$el['ID'];
+                    if (!$ids) {
+                        $cleanDone = true;
+                        break;
+                    }
+                    foreach ($ids as $elementId) {
+                        // снимок до изменения/удаления — для журнала изменений
+                        $historyOld = $historyOn
+                            ? \Awz\Allxls\Services\History::captureElement((string)$iblockId, $elementId, null, 'iblock')
+                            : null;
+                        try {
+                            if ($mode === 'delete') {
+                                $deleted = \CIBlockElement::Delete($elementId);
+                                $ok += $deleted ? 1 : 0;
+                                if ($deleted && $historyOld !== null) {
+                                    \Awz\Allxls\Services\History::log(
+                                        \Awz\Allxls\Tables\HistoryTable::ACTION_DELETE,
+                                        $id, (string)$iblockId, (string)$elementId,
+                                        $historyOld, [], 'iblock'
+                                    );
+                                }
+                            } else {
+                                $elUpd = new \CIBlockElement(false);
+                                $deactivated = $elUpd->Update($elementId, ['ACTIVE' => 'N']);
+                                $ok += $deactivated ? 1 : 0;
+                                if ($deactivated && $historyOld !== null) {
+                                    \Awz\Allxls\Services\History::log(
+                                        \Awz\Allxls\Tables\HistoryTable::ACTION_UPDATE,
+                                        $id, (string)$iblockId, (string)$elementId,
+                                        ['ACTIVE' => 'Y'], ['ACTIVE' => 'N'], 'iblock'
+                                    );
+                                }
+                            }
+                        } catch (\Throwable $e) {
+                            $fail++;
+                        }
+                        $cnt++;
+                        $lastId = $elementId;
+                        $filter['>ID'] = $lastId;
+                        // курсор сохраняется после КАЖДОГО элемента
+                        // (устойчивость к обрывам на любом элементе)
+                        $this->persistFinishState($id, ['FINISH_CLEAN_LAST_ID' => $lastId]);
+                        // проверка времени ПОСЛЕ элемента: не успеваем —
+                        // прерываем, батч не завершен, продолжение с нового
+                        // шага по сохраненному курсору
+                        if (microtime(true) >= $deadline) {
+                            $timeLimited = true;
+                            break;
+                        }
+                    }
+                    if ($timeLimited) break;
+                }
+                \Awz\Allxls\Services\iblock::saveFinishCleanInfo($id, [
+                    'DATE' => date('Y-m-d H:i:s'),
+                    'MODE' => $mode,
+                    'SCOPE' => $scopeSection !== null ? 'section' : 'profile',
+                    'THRESHOLD' => date('Y-m-d H:i:s', $thresholdTs),
+                    'PROCESSED' => $cnt,
+                    'OK' => $ok,
+                    'FAIL' => $fail,
+                    'DONE' => $cleanDone ? 'Y' : 'N',
+                ]);
+                if ($cleanDone) {
+                    $this->persistFinishState($id, [
+                        'FINISH_CLEAN_DONE' => 'Y',
+                        'FINISH_CLEAN_LAST_ID' => $lastId,
+                    ]);
+                }
+            }
+        }
+
+        // --- подфаза 2: свойство по завершении ---
+        $propDone = (string)($process['FINISH_PROP_DONE'] ?? '') === 'Y';
+        if (!$propDone) {
+            if ($propCode === '' || $iblockId <= 0 || $thresholdTs <= 0) {
+                // опция не задана или порог не определен — подфаза завершена
+                $propDone = true;
+                if ($propCode !== '') {
+                    $this->persistFinishState($id, ['FINISH_PROP_DONE' => 'Y']);
+                }
+            } elseif (!$timeLimited) {
+                $lastId = (int)($process['FINISH_PROP_LAST_ID'] ?? 0);
+                $filter = [
+                    'IBLOCK_ID' => $iblockId,
+                    '<TIMESTAMP_X' => \Bitrix\Main\Type\DateTime::createFromTimestamp($thresholdTs),
+                    '>ID' => $lastId,
+                ];
+                $upd = 0;
+                $failProp = 0;
+                while (microtime(true) < $deadline) {
+                    $res = \CIBlockElement::GetList(
+                        ['ID' => 'ASC'], $filter, false, ['nTopCount' => 500],
+                        $historyOn ? ['ID', 'PROPERTY_' . $propCode] : ['ID']
+                    );
+                    $rows = [];
+                    while ($r = $res->Fetch()) {
+                        $rows[] = [
+                            'ID' => (int)$r['ID'],
+                            'OLD' => (string)($r['PROPERTY_' . $propCode . '_VALUE'] ?? ''),
+                        ];
+                    }
+                    if (!$rows) {
+                        $propDone = true;
+                        break;
+                    }
+                    foreach ($rows as $r) {
+                        try {
+                            \CIBlockElement::SetPropertyValuesEx($r['ID'], $iblockId, [$propCode => $propValue]);
+                            $upd++;
+                            if ($historyOn) {
+                                \Awz\Allxls\Services\History::log(
+                                    \Awz\Allxls\Tables\HistoryTable::ACTION_UPDATE,
+                                    $id, (string)$iblockId, (string)$r['ID'],
+                                    ['PROPERTY_' . $propCode . '_VALUE' => $r['OLD']],
+                                    ['PROPERTY_' . $propCode . '_VALUE' => $propValue],
+                                    'iblock'
+                                );
+                            }
+                        } catch (\Throwable $e) {
+                            $failProp++;
+                        }
+                        $lastId = $r['ID'];
+                        $filter['>ID'] = $lastId;
+                        // курсор сохраняется после КАЖДОГО элемента
+                        // (устойчивость к обрывам на любом элементе)
+                        $this->persistFinishState($id, ['FINISH_PROP_LAST_ID' => $lastId]);
+                        // проверка времени ПОСЛЕ элемента: не успеваем —
+                        // прерываем, батч не завершен, продолжение с нового
+                        // шага по сохраненному курсору
+                        if (microtime(true) >= $deadline) {
+                            $timeLimited = true;
+                            break;
+                        }
+                    }
+                    if ($timeLimited) break;
+                }
+                if ($propDone) {
+                    $this->persistFinishState($id, ['FINISH_PROP_DONE' => 'Y']);
+                }
+            }
+        }
+
+        if ($cleanDone && $propDone) {
+            $this->persistFinishState($id, ['FINISH_DONE' => 'Y']);
+        }
+        Logger::info(
+            'Шаг финализации импорта (опции после завершения)',
+            [
+                'profile_id' => $id,
+                'iblock_id' => $iblockId,
+                'mode' => $mode,
+                'threshold' => $thresholdTs > 0 ? date('Y-m-d H:i:s', $thresholdTs) : '',
+                'clean_done' => $cleanDone,
+                'prop_done' => $propDone,
+                'time_limited' => $timeLimited,
+            ]
+        );
+
+        return [
+            'done' => ($cleanDone && $propDone),
+            'processed' => $processed,
+            'item' => null,
+            'errors' => is_array($this->processErrors) ? $this->processErrors : [],
+            'stats' => $statsView,
+            'finish' => [
+                'clean_done' => $cleanDone,
+                'prop_done' => $propDone,
+                'time_limited' => $timeLimited,
+            ],
+        ];
+    }
+
+    /**
+     * Цикл шагов финализации до дедлайна (используется при принудительном
+     * завершении импорта): возвращает true, если опции после завершения
+     * успели доделаться в этом запросе.
+     *
+     * @param int $id ID профиля
+     * @param float $deadline дедлайн (microtime)
+     * @return bool
+     */
+    protected function runFinishSteps(int $id, float $deadline): bool
+    {
+        $complete = false;
+        while (microtime(true) < $deadline) {
+            $step = $this->finishStep($id);
+            if ($step === null) break;
+            if (!empty($step['done'])) {
+                $complete = true;
+                break;
+            }
+        }
+        return $complete;
     }
 
     /**
@@ -491,7 +973,7 @@ class Pimport extends Chain\Rules {
                 return null;
             }
 
-            $entityId = (int)($settings['IBLOCK_ID'] ?? 0);
+            $entityId = $this->profileEntityId($settings);
             // хеш строки только по задействованным колонкам: INCLUDE=Y и есть сопоставления
             $this->hashUsedColumns = (string)($settings['HASH_USED_COLUMNS'] ?? 'N') === 'Y';
             // пропускать строку, если существующий элемент не найден (не добавлять новые)
@@ -558,6 +1040,13 @@ class Pimport extends Chain\Rules {
             // накопительная статистика, ошибки — защищенные свойства объекта
             $this->processStats = is_array($state['STATS'] ?? null) ? $state['STATS'] : [];
             $this->processErrors = is_array($state['ERRORS'] ?? null) ? $state['ERRORS'] : [];
+            // этап: старт шага импорта (PSR-лог с замером памяти)
+            $this->tracePhase($id, 'step_start', [
+                'sheet' => (string)($state['SHEET'] ?? ''),
+                'row' => (int)($state['ROW'] ?? 0),
+                'xml_pos' => (int)($state['XML_POS'][(string)($state['SHEET'] ?? '')] ?? 0),
+                'tmp_file' => (string)($state['TMP_FILE'] ?? ''),
+            ]);
             // накопительная статистика по колонкам (время обработки)
             $colStats = is_array($state['COL_STATS'] ?? null) ? $state['COL_STATS'] : [];
 
@@ -605,6 +1094,9 @@ class Pimport extends Chain\Rules {
                     'Создана рабочая копия файла импорта',
                     ['profile_id' => $id, 'src' => $srcPath, 'tmp' => $newTmp]
                 );
+                $this->tracePhase($id, 'tmp_copy_created', [
+                    'src_size_bytes' => (int)(@filesize($newTmp) ?: 0),
+                ]);
             }
 
             // XML/YML/JSON: лист = путь до повторяющегося элемента, HEADER_ROW не используется,
@@ -623,17 +1115,22 @@ class Pimport extends Chain\Rules {
             if ($isXmlFile) {
                 $catTreeBuilt = (string)($state['CAT_TREE_BUILT'] ?? '');
                 $catTreeOld = is_array($settings['CAT_TREE'] ?? null) ? $settings['CAT_TREE'] : [];
-                if ($catTreeBuilt === '' || empty($catTreeOld['MAP'])) {
+                $catTreeSig = ProfilesHelper::catTreeSig($absPath);
+                $catTreeCached = $catTreeSig !== ''
+                    && (string)($catTreeOld['SIG'] ?? '') === $catTreeSig
+                    && is_array($catTreeOld['MAP'] ?? null);
+                if ($catTreeBuilt === '' || empty($catTreeOld['MAP']) || !$catTreeCached) {
                     // путь в настройках не важен: <category id/parentId> сканируются
-                    // по всему файлу, независимо от XML_PATHS
+                    // по всему файлу, независимо от XML_PATHS. Пересборка — только
+                    // при изменении файла (сигнатура путь+mtime+размер в CAT_TREE.SIG)
                     $catPath = 'categories->category';
-                    $tree = ProfilesHelper::buildCategoryTree($absPath, $catPath);
-                    if (!empty($tree['map'])) {
-                        $settings['CAT_TREE'] = [
-                            'PATH' => $catPath,
-                            'MAP' => $tree['map'],
-                            'BUILT' => date('Y-m-d H:i:s'),
-                        ];
+                    $tree = ProfilesHelper::buildCategoryTreeCached($absPath, $catPath, $settings);
+                    if (empty($tree['map'])) {
+                        // пустое дерево: маркер SIG все равно сохраняется (каталог
+                        // без категорий не пересканируется на каждом хите)
+                        if (!is_array($settings['CAT_TREE'] ?? null)) {
+                            $settings['CAT_TREE'] = ['PATH' => $catPath, 'MAP' => [], 'BUILT' => date('Y-m-d H:i:s'), 'SIG' => $catTreeSig];
+                        }
                     }
                     // маркер выставляется ВСЕГДА (даже если категорий в файле нет):
                     // иначе buildCategoryTree (полный скан файла) выполнялся
@@ -641,6 +1138,9 @@ class Pimport extends Chain\Rules {
                     $state['CAT_TREE_BUILT'] = date('Y-m-d H:i:s');
                     $settings['PROCESS'] = $state;
                     $this->pendingState = $state;
+                    $this->tracePhase($id, 'xml_cat_tree_built', [
+                        'categories' => count($tree['map'] ?? []),
+                    ]);
                     // кеш профиля обновляется на месте (сброс null приводил
                     // к повторному чтению/распаковке SETTINGS на каждой строке)
                     $this->profileHitCache = $profile;
@@ -675,12 +1175,25 @@ class Pimport extends Chain\Rules {
                 && $this->hashMemSet === null && !$this->hashMemFailed) {
                 try {
                     $__perfT0 = microtime(true);
-                    $this->hashMemSet = ProfilesHashesTable::loadRowHashes($id);
-                    self::perfAccum('hash_load', microtime(true) - $__perfT0);
-                    Logger::info(
-                        'Хеши профиля загружены в память',
-                        ['profile_id' => $id, 'count' => count($this->hashMemSet)]
-                    );
+                    // защита по памяти: набор ROW_HASH => ELEMENT_ID в памяти
+                    // занимает ~200 байт на строку, на больших профилях
+                    // (миллионы строк) исчерпывает memory_limit еще до
+                    // обработки первой строки. Сверх лимита — дедуп запросами в БД
+                    $hashCount = ProfilesHashesTable::countRowHashes($id);
+                    if ($hashCount > self::HASH_MEM_MAX_ROWS) {
+                        $this->hashMemFailed = true;
+                        Logger::info(
+                            'Хешей профиля больше лимита набора в памяти — дедуп работает запросами в БД',
+                            ['profile_id' => $id, 'count' => $hashCount, 'limit' => self::HASH_MEM_MAX_ROWS]
+                        );
+                    } else {
+                        $this->hashMemSet = ProfilesHashesTable::loadRowHashes($id);
+                        self::perfAccum('hash_load', microtime(true) - $__perfT0);
+                        Logger::info(
+                            'Хеши профиля загружены в память',
+                            ['profile_id' => $id, 'count' => count($this->hashMemSet)]
+                        );
+                    }
                 } catch (\Throwable $e) {
                     $this->hashMemFailed = true;
                     Logger::error(
@@ -703,6 +1216,9 @@ class Pimport extends Chain\Rules {
             $percent = 0.0;
             // известные итоговые количества строк по листам (XLSX/ODS)
             $sheetTotals = is_array($state['SHEET_TOTALS'] ?? null) ? $state['SHEET_TOTALS'] : [];
+            // курсоры пошагового скана итогов XML-листов (не используются:
+            // скан отключен, оставлено для совместимости состояния)
+            $this->sheetScanMap = is_array($state['SHEET_SCAN'] ?? null) ? $state['SHEET_SCAN'] : [];
 
             $done = false;
             $item = null;
@@ -810,6 +1326,10 @@ class Pimport extends Chain\Rules {
                     if ($this->hashType !== 'no'
                         && $this->checkHashSafe($id, $rowHashRaw)
                         && $this->isHashFinal($id, $rowHashRaw)) {
+                        $this->tracePhase($id, 'skip_by_hash', [
+                            'sheet' => $sheetName,
+                            'row' => $rowNum,
+                        ]);
                         $this->touchHashElement($id, $rowHashRaw, $settings);
                         return $this->skipRow(
                             $id, $settings, $sheetName, $rowNum, 0, $processed,
@@ -877,7 +1397,7 @@ class Pimport extends Chain\Rules {
                     // создания элемента не приведет к повторной обработке строки
                     self::saveHashSafe($id, $rowHashRaw, '', (string)$entityId);
                     try {
-                        $item = $this->processItemSafe($item, $activeSheets[$sheetName], (int)($settings['IBLOCK_ID'] ?? 0), $logErrors, $id, $rowNum, $row, $colStats, $rowHashRaw, $itemHash);
+                        $item = $this->processItemSafe($item, $activeSheets[$sheetName], $this->profileEntityId($settings), $logErrors, $id, $rowNum, $row, $colStats, $rowHashRaw, $itemHash);
                     } catch (SkipRowSignal $e) {
                         // управляемый пропуск: SKIP_IF_NOT_FOUND, правила skip/delete
                         // с макросом #ELEMENT_FOUND# (оцениваются только после поиска);
@@ -974,6 +1494,15 @@ class Pimport extends Chain\Rules {
                 }
 
                 while (isset($activeSheets[$sheetName])) {
+                    // индекс листа пересчитывается на каждой итерации: после
+                    // перехода на следующий лист ($sheetName меняется в цикле)
+                    // прежний $sheetIndex указывал на старый лист — openSheet()
+                    // открывала его заново и второй лист никогда не читался
+                    $sheetIndex = $this->getSheetIndexByCode($sheetName);
+                    if ($sheetIndex < 0
+                        || ($fast && $sheetIndex >= count($fast->getSheets()))) {
+                        $fast = null;
+                    }
                     $sheetRealName = (string)($activeSheets[$sheetName]['NAME'] ?? $sheetName);
                     $data = null;
                     $actualRow = $rowNum;
@@ -1001,6 +1530,13 @@ class Pimport extends Chain\Rules {
                                     $fast->setKeys($this->sheetXmlKeys($activeSheets[$sheetName]));
                                 }
                                 $this->fastSheetKey = $sheetName;
+                                $this->tracePhase($id, 'reader_open', [
+                                    'sheet' => $sheetName,
+                                    'sheet_index' => $sheetIndex,
+                                    'last_row' => $rowNum - 1,
+                                    'byte_pos' => (int)($state['XML_POS'][$sheetName] ?? 0),
+                                    'reader' => ($fast instanceof FastXmlReader) ? 'xml' : 'json',
+                                ]);
                             }
                             self::perfAccum('open_sheet', microtime(true) - $__perfOpen0);
                         }
@@ -1016,7 +1552,8 @@ class Pimport extends Chain\Rules {
                         // пошаговое чтение следующей строки открытого листа
                         $__perfT0 = microtime(true);
                         $next = $fast->readNextRow();
-                        self::perfAccum('read_row', microtime(true) - $__perfT0);
+                        $__readDt = microtime(true) - $__perfT0;
+                        self::perfAccum('read_row', $__readDt);
                         $actualRow = (int)$next['row'];
                         $data = $next['data'];
                         // байтовая позиция после последнего прочитанного элемента
@@ -1029,12 +1566,10 @@ class Pimport extends Chain\Rules {
                         // файла на каждый хит (на больших XML время хита уходит
                         // на скан, а не на обработку строк)
                         $totalRows = (int)($sheetTotals[$sheetName] ?? 0);
-                        if ($totalRows <= 0) {
-                            $__perfT0 = microtime(true);
-                            $totalRows = $fast->getTotalRows($sheetIndex);
-                            self::perfAccum('total_rows', microtime(true) - $__perfT0);
-                        }
-                        $bytesRead += $fileSize;
+                        // полного/пошагового скана итогов НЕТ (на больших XML он
+                        // съедает время хита): прогресс считается по байтам файла,
+                        // итог по строкам известен только из сохраненного состояния
+                        $bytesRead = max($bytesRead, $this->xmlPosPending);
                     } elseif ($isXml || $isJson) {
                         // XML/YML/JSON-ридер не открылся (лист дочитан/пуст) — фолбэк
                         // на PhpSpreadsheet не имеет смысла: считаем лист дочитанным
@@ -1056,6 +1591,20 @@ class Pimport extends Chain\Rules {
                         $sheetTotals[$sheetName] = $totalRows;
                     }
                     $percent = $this->progressPercent($activeSheets, $sheetName, $actualRow, $sheetTotals);
+                    // XML/JSON: итоговое количество строк листа неизвестно (скан
+                    // итогов отключен) — процент считаем по байтовому курсору файла
+                    if ($fast instanceof FastXmlReader || $fast instanceof FastJsonReader) {
+                        if ($fileSize > 0) {
+                            $bytePos = $this->xmlPosPending > 0
+                                ? $this->xmlPosPending
+                                : (int)($state['XML_POS'][$sheetName] ?? 0);
+                            if ($bytePos > 0) {
+                                $percent = min(100.0, $bytePos / $fileSize * 100);
+                            }
+                        } else {
+                            $percent = 0.0;
+                        }
+                    }
 
                     if ($data === null) {
                         // строки закончились — следующий лист
@@ -1208,7 +1757,7 @@ class Pimport extends Chain\Rules {
                     // создания элемента не приведет к повторной обработке строки
                     self::saveHashSafe($id, $rowHashRaw, '', (string)$entityId);
                     try {
-                        $item = $this->processItemSafe($item, $activeSheets[$sheetName], (int)($settings['IBLOCK_ID'] ?? 0), $logErrors, $id, $rowNum, $data, $colStats, $rowHashRaw, $itemHash);
+                        $item = $this->processItemSafe($item, $activeSheets[$sheetName], $this->profileEntityId($settings), $logErrors, $id, $rowNum, $data, $colStats, $rowHashRaw, $itemHash);
                     } catch (SkipRowSignal $e) {
                         // управляемый пропуск: SKIP_IF_NOT_FOUND, правила skip/delete
                         // с макросом #ELEMENT_FOUND# (оцениваются только после поиска);
@@ -1356,6 +1905,24 @@ class Pimport extends Chain\Rules {
     }
 
     /**
+     * Логирование этапа импорта в PSR-лог (debug) с замером памяти.
+     * Используется для диагностики производительности/памяти на YML/XML:
+     * по цепочке этапов в логе видно, на каком из них растет пик памяти.
+     *
+     * @param int $id ID профиля
+     * @param string $phase код этапа (step_start, tmp_copy, xml_cat_tree_built, reader_open, ...)
+     * @param array $context дополнительный контекст этапа
+     */
+    protected function tracePhase(int $id, string $phase, array $context = []): void
+    {
+        Logger::debug('Этап импорта: ' . $phase, array_merge([
+            'profile_id' => $id,
+            'memory_mb' => round(memory_get_usage(true) / 1048576, 2),
+            'memory_peak_mb' => round(memory_get_peak_usage(true) / 1048576, 2),
+        ], $context));
+    }
+
+    /**
      * Пошаговый читатель XLSX (один экземпляр на хит).
      * Курсор чтения сохраняется между вызовами importStep внутри хита,
      * между запросами позиция восстанавливается из состояния профиля.
@@ -1387,14 +1954,36 @@ class Pimport extends Chain\Rules {
                 return '';
             }
 
+            // 2b. источник — только файл внутри document_root и только
+            // формат источника (защита от копирования /bitrix/.../*.php
+            // в web-доступный каталог у профилей, сохраненных до проверки
+            // пути в saveFileAction)
+            $realSrc = realpath($srcFile->getPhysicalPath());
+            $realDocRoot = realpath($docRoot);
+            $srcRealExt = strtolower(pathinfo((string)$realSrc, PATHINFO_EXTENSION));
+            if ($realSrc === false || $realDocRoot === false
+                || strpos($realSrc, $realDocRoot.DIRECTORY_SEPARATOR) !== 0
+                || !in_array($srcRealExt, ['csv', 'xlsx', 'xls', 'xml', 'yml', 'json', 'gz'], true)) {
+                Logger::warning('ensureSourceCopy: source path denied', [
+                    'profile_id' => $id, 'src' => $srcPath,
+                ]);
+                return '';
+            }
+
             // 3. Формируем путь для временной папки и создаем её
             $tmpDirPath = $docRoot . '/upload/tmp/awz.allxls/';
             \Bitrix\Main\IO\Directory::createDirectory($tmpDirPath);
 
             // 4. Генерируем уникальное имя целевого файла
+            // расширение — только из allowlist: рабочая копия никогда не
+            // сохраняется как .php/.phtml/.phar (web-доступный каталог)
+            $allowedExt = ['csv', 'xlsx', 'xls', 'xml', 'yml', 'json', 'gz'];
             $ext = strtolower(pathinfo($srcPath, PATHINFO_EXTENSION));
+            if (!in_array($ext, $allowedExt, true)) {
+                $ext = 'tmp'; // никогда не сохраняем .php/.phtml в web-доступный каталог
+            }
             $randomHash = substr(md5($srcPath . microtime(true) . mt_rand()), 0, 8);
-            $tmpFilePath = $tmpDirPath . 'awz_allxls_' . $id . '_' . $randomHash . ($ext !== '' ? '.' . $ext : '.tmp');
+            $tmpFilePath = $tmpDirPath . 'awz_allxls_' . $id . '_' . $randomHash . '.' . $ext;
 
             // 5. Безопасное потоковое копирование без загрузки всего файла в RAM
             $srcStream = @fopen($srcFile->getPhysicalPath(), 'rb');
@@ -1848,6 +2437,10 @@ class Pimport extends Chain\Rules {
             $rowValues[$key] = (string)($row[$index] ?? '');
         }
 
+        // история формирования значений полей: каждая запись значения поля
+        // (в т.ч. перезапись правилами последующих колонок и unset)
+        $fieldHist = [];
+
         foreach ($columns as $key => $col) {
             if (($col['INCLUDE'] ?? 'Y') === 'N') continue;
             // правило пропуска сработало — оставшиеся колонки не обрабатываем;
@@ -1862,6 +2455,12 @@ class Pimport extends Chain\Rules {
             $colFinal = [];
             $ruleStart = count(MapRules::$lastApplied);
             $colRuleTexts = [];
+            // подпись колонки для истории формирования значения поля
+            $letterDbg = trim((string)($col['LETTER'] ?? ''));
+            $headerDbg = trim((string)($col['HEADER'] ?? ''));
+            $colLabel = $letterDbg !== '' && $headerDbg !== ''
+                ? $letterDbg . ': ' . $headerDbg
+                : ($letterDbg ?: ($headerDbg ?: $key));
 
             $maps = is_array($col['MAPS'] ?? null) ? $col['MAPS'] : [];
             $mapSettings = is_array($col['MAP_SETTINGS'] ?? null) ? $col['MAP_SETTINGS'] : [];
@@ -1883,6 +2482,7 @@ class Pimport extends Chain\Rules {
                 // обрабатывается штатно (остальные поля без изменений)
                 if (MapRules::$lastUnset) {
                     unset($item[$field]);
+                    $fieldHist[$field][] = ['col' => $colLabel, 'unset' => true];
                     $colFinal[] = ['field' => $field, 'value' => '', 'unset' => true];
                     if ($this->stepByStep) {
                         for ($ri = $ruleStart, $rc = count(MapRules::$lastApplied); $ri < $rc; $ri++) {
@@ -1894,12 +2494,8 @@ class Pimport extends Chain\Rules {
                 }
 
                 //if (!array_key_exists($field, $item)) {
-                    $item[$field] = $processed;
-                //} else {
-                    // одинаковый ключ: склеиваем значения, а не перезаписываем
-                //    $dlmtr = (string)($settings['DELIMETER'] ?? ',');
-                //    if ($dlmtr === '') $dlmtr = ',';
-                //    $item[$field] .= $dlmtr . $processed;
+                $item[$field] = $processed;
+                $fieldHist[$field][] = ['col' => $colLabel, 'value' => $processed];
                 //}
                 $colFinal[] = ['field' => $field, 'value' => $processed];
                 // описания сработавших в этом сопоставлении правил
@@ -1929,6 +2525,35 @@ class Pimport extends Chain\Rules {
             $colStats[$index]['name'] = $letter !== '' && $header !== '' ? $letter . ': ' . $header : ($letter ?: $header);
             if ($maps) {
                 $colStats[$index]['fields'] = implode(', ', array_map(static fn($f) => trim((string)$f), $maps));
+            }
+        }
+
+        // техническая информация: финальные значения полей с учетом ВСЕХ правил
+        // строки (режим «по одному элементу») + история формирования значения
+        // по этапам (какая колонка и какое значение на каждом шаге)
+        if ($mode === 'all' && $this->stepByStep && isset($this->rowDebug['raw']) && !empty($this->rowDebug['cols'])) {
+            foreach ($this->rowDebug['cols'] as $dbgKey => $colFinal) {
+                foreach ($colFinal as $i => $entry) {
+                    if (!empty($entry['unset'])) continue;
+                    $field = (string)($entry['field'] ?? '');
+                    if ($field === '') continue;
+                    $history = $fieldHist[$field] ?? [];
+                    // финальное значение — последнее записанное (unset => пусто)
+                    if ($history) {
+                        $lastStep = end($history);
+                        $finalVal = empty($lastStep['unset']) ? (string)($lastStep['value'] ?? '') : '';
+                        if (!array_key_exists($field, $item) && !$lastStep['unset']) {
+                            $finalVal = '';
+                        }
+                    } else {
+                        $finalVal = (string)($item[$field] ?? '');
+                    }
+                    $this->rowDebug['cols'][$dbgKey][$i]['value'] = $finalVal;
+                    $this->rowDebug['cols'][$dbgKey][$i]['history'] = $history;
+                    if (!array_key_exists($field, $item)) {
+                        $this->rowDebug['cols'][$dbgKey][$i]['unset'] = true;
+                    }
+                }
             }
         }
 
@@ -2051,6 +2676,11 @@ class Pimport extends Chain\Rules {
         // сервис работы с инфоблоками (через ServiceLocator)
         /** @var \Awz\Allxls\Services\iblock $entityService */
         $entityService = $this->resolveService($this->profileData['SETTINGS']['DEST_TYPE']);
+        // тип приёмника для сервиса журнала изменений
+        $destType = (string)($this->profileData['SETTINGS']['DEST_TYPE'] ?? '');
+        if ($destType === '') {
+            $destType = 'iblock';
+        }
         // сохраняем флаг пропуска строки: повторная сборка элемента ниже
         // не должна влиять на решение о пропуске, принятое в importStep
         $skipBackup = $this->rowSkipRules;
@@ -2124,12 +2754,22 @@ class Pimport extends Chain\Rules {
         // после реального поиска элемента: найден — удаляем и завершаем строку
         if ($this->rowDeleteRules && $existing) {
             $deletedId = (int)$existing['ID'];
+            // снимок элемента до удаления — для журнала изменений и отката
+            $historyOld = $this->historyEnabled() ? History::captureElement($entityId, $deletedId, null, $destType) : null;
             $deleted = (bool)$this->svcTime('delete', function () use ($entityService, $deletedId, $entityId) {
                 return Handlers::withImportFlag(function () use ($entityService, $deletedId, $entityId) {
                     return $entityService->deleteElement((string)$entityId, $deletedId);
                 }, (string)$entityId);
             })[0];
             if ($deleted) {
+                // запись в журнал изменений: удаление (для механизма отката)
+                if ($historyOld !== null) {
+                    History::log(
+                        HistoryTable::ACTION_DELETE,
+                        (int)($this->profileData['ID'] ?? 0), (string)$entityId, (string)$deletedId,
+                        $historyOld, [], $destType
+                    );
+                }
                 Logger::info('Элемент удален по правилу импорта', [
                     'profile_id' => (int)($this->profileData['ID'] ?? 0),
                     'iblock_id' => (int)$entityId,
@@ -2169,13 +2809,13 @@ class Pimport extends Chain\Rules {
             // поля, совпадающие с текущими данными элемента, удаляются из загрузки:
             // если после этого полей не осталось — обновление не выполняется
             $saveItemStart = $saveItem;
-            $saveItem = $this->stripUnchangedFields($existingData, $saveItem);
+            $saveItem = $this->stripUnchangedFields($existingData, $saveItem, $entityService, (int)$entityId);
             // хеш финальных значений полей: значения, которые реально останутся
             // в элементе после обработки (неизмененные поля — текущие значения
             // найденного элемента, измененные — новые значения из строки)
             $finalState = [];
             foreach ($saveItemStart as $k => $v) {
-                if (!is_string($k) || str_starts_with($k, 'SYSTEM_') || str_ends_with($k, '_BIND') || str_ends_with($k, '_MULTI')) continue;
+                if (!is_string($k) || self::isServiceLoadKey($k)) continue;
                 $existingKey = str_starts_with($k, 'PROPERTY_') ? $k . '_VALUE' : $k;
                 $finalState[$k] = array_key_exists($k, $saveItem) ? $v : (string)($existingData[$existingKey] ?? '');
             }
@@ -2202,7 +2842,7 @@ class Pimport extends Chain\Rules {
                     $hasChanges = true;
                     break;
                 }
-                if (str_starts_with($k, 'SYSTEM_') || str_ends_with($k, '_BIND') || str_ends_with($k, '_MULTI')) continue;
+                if (self::isServiceLoadKey($k)) continue;
                 $hasChanges = true;
                 break;
             }
@@ -2223,6 +2863,11 @@ class Pimport extends Chain\Rules {
                 $this->processStats['Пропущено по хешу'] = (int)($this->processStats['Пропущено по хешу'] ?? 0) + 1;
             }
             if ($hasChanges) {
+                // снимок только изменяемых полей до обновления — для журнала
+                // изменений и отката (полный снимок элемента не собирается)
+                $historyOld = $this->historyEnabled()
+                    ? History::captureElement($entityId, (int)$existingData['ID'], $saveItem, $destType)
+                    : null;
                 $updateResult = $this->svcTime('update', function () use ($entityService, $entityId, $existingData, $saveItem) {
                     Handlers::withImportFlag(function () use ($entityService, $entityId, $existingData, $saveItem) {
                         $entityService->updateElement($entityId, (int)$existingData['ID'], $saveItem);
@@ -2231,6 +2876,24 @@ class Pimport extends Chain\Rules {
                 $tSave = $updateResult[1];
                 $elementId = (string)$existingData['ID'];
                 $this->processStats['Обновлено'] = (int)($this->processStats['Обновлено'] ?? 0) + 1;
+                // запись в журнал изменений: обновление (для механизма отката).
+                // NEW_VALUES — фактические значения ПОСЛЕ обновления (снимок
+                // элемента по измененным полям): в журнал попадают финальные
+                // данные (количество/остатки/ID файлов), а не сырые значения
+                // ячеек источника
+                if ($historyOld !== null) {
+                    $historyNew = null;
+                    try {
+                        $historyNew = History::captureElement($entityId, (int)$elementId, $saveItem, $destType);
+                    } catch (\Throwable $e) {
+                        $historyNew = null;
+                    }
+                    History::log(
+                        HistoryTable::ACTION_UPDATE,
+                        (int)($this->profileData['ID'] ?? 0), (string)$entityId, (string)$elementId,
+                        $historyOld, $historyNew !== null ? $historyNew : $saveItem, $destType
+                    );
+                }
             } else {
                 Logger::debug(
                     'Обновление пропущено: поля элемента не изменились',
@@ -2274,6 +2937,15 @@ class Pimport extends Chain\Rules {
             $elementId = (string)$tSave[0];
             $tSave = $tSave[1];
             $this->processStats['Добавлено новых'] = (int)($this->processStats['Добавлено новых'] ?? 0) + 1;
+            // запись в журнал изменений: создание нового элемента
+            // (NEW_VALUES = то, что сформировано к добавлению)
+            if ((int)$elementId > 0 && $this->historyEnabled()) {
+                History::log(
+                    HistoryTable::ACTION_ADD,
+                    (int)($this->profileData['ID'] ?? 0), (string)$entityId, (string)$elementId,
+                    [], $saveItem, $destType
+                );
+            }
         }
 
         return [
@@ -2320,11 +2992,48 @@ class Pimport extends Chain\Rules {
      * @param array $saveItem массив загрузки
      * @return array массив загрузки без неизменившихся полей
      */
-    protected function stripUnchangedFields(array $existingData, array $saveItem): array
+    /**
+     * Служебный ключ массива загрузки (опции импорта, а не данные элемента):
+     * SYSTEM_*, суффиксы _BIND/_MULTI/_DELIM/_CREATE_ENUM и опции разделов
+     * IBLOCK_SECTION_* — в сравнении изменений и хешах не участвуют.
+     */
+    protected static function isServiceLoadKey(string $key): bool
+    {
+        if (str_starts_with($key, 'SYSTEM_')) return true;
+        if (str_ends_with($key, '_BIND')
+            || str_ends_with($key, '_MULTI')
+            || str_ends_with($key, '_DELIM')
+            || str_ends_with($key, '_CREATE_ENUM')) return true;
+        if (preg_match('~^IBLOCK_SECTION_(BIND|PARENT_BIND|CREATE|LEVEL_DELIM|VALUES_DELIM)$~', $key)) return true;
+        return false;
+    }
+
+    protected function stripUnchangedFields(array $existingData, array $saveItem, $entityService = null, int $entityId = 0): array
     {
         foreach ($saveItem as $key => $value) {
             if (!is_string($key)) continue;
             if (str_starts_with($key, 'SYSTEM_') || str_ends_with($key, '_BIND') || str_ends_with($key, '_MULTI')) continue;
+            // раздел: значение из файла (путь/код/ID) сравнивается с фактическим
+            // разделом элемента через резолв сервиса (без создания разделов) —
+            // строковое представление (путь) всегда «не совпадает» с ID
+            if ($key === 'IBLOCK_SECTION') {
+                $existingSectionId = (int)($existingData['IBLOCK_SECTION'] ?? 0);
+                if ($existingSectionId > 0 && $entityService
+                    && method_exists($entityService, 'sectionValueMatches')
+                    && $entityService->sectionValueMatches(
+                        $entityId,
+                        $value,
+                        [
+                            'bind' => (string)($saveItem['IBLOCK_SECTION_BIND'] ?? ''),
+                            'level_delim' => (string)($saveItem['IBLOCK_SECTION_LEVEL_DELIM'] ?? '/'),
+                            'values_delim' => (string)($saveItem['IBLOCK_SECTION_VALUES_DELIM'] ?? ''),
+                        ],
+                        $existingSectionId
+                    )) {
+                    unset($saveItem[$key]);
+                }
+                continue;
+            }
             $existingKey = str_starts_with($key, 'PROPERTY_') ? $key . '_VALUE' : $key;
             if (!array_key_exists($existingKey, $existingData)) continue;
             if (self::normalizeForCompare($existingData[$existingKey]) !== self::normalizeForCompare($value)) continue;
@@ -2652,7 +3361,7 @@ class Pimport extends Chain\Rules {
      * Сохранение параметров запуска обработки в настройках профиля.
      * Вызывается перед стартом обработки.
      */
-    public function saveParamsAction(int $id = 0, int $hitTimeLimit = 20, int $maxExecutionTime = 0, string $logErrors = 'N', string $hashType = 'item', string $hashMemCache = 'N', string $hashUsedColumns = 'N', string $skipIfNotFound = 'N', string $systemReplaceDate = 'N', string $systemFacet = 'Y', string $systemMeta = 'Y', string $systemSearchNew = 'Y', string $systemSearchUpdate = 'Y', string $systemResizePictures = 'N', string $systemUpdateOrder = 'fields_first', string $systemIblockCache = 'N', string $finishCleanMode = '', string $finishCleanScope = 'profile', string $stepByStep = 'N', int $requestDelay = 0, string $finishSetPropCode = '', string $finishSetPropValue = '')
+    public function saveParamsAction(int $id = 0, int $hitTimeLimit = 20, int $maxExecutionTime = 0, string $logErrors = 'N', string $hashType = 'item', string $hashMemCache = 'N', string $hashUsedColumns = 'N', string $skipIfNotFound = 'N', string $systemReplaceDate = 'N', string $systemReplaceDateMode = 'update', string $systemFacet = 'Y', string $systemMeta = 'Y', string $systemSearchNew = 'Y', string $systemSearchUpdate = 'Y', string $systemResizePictures = 'N', string $systemUpdateOrder = 'fields_first', string $systemIblockCache = 'N', string $finishCleanMode = '', string $finishCleanScope = 'profile', string $stepByStep = 'N', int $requestDelay = 0, string $finishSetPropCode = '', string $finishSetPropValue = '', string $historyMode = '', int $historyDays = 0, int $historyRuns = 0)
     {
         $id = (int)$id;
         if ($id <= 0) {
@@ -2687,6 +3396,9 @@ class Pimport extends Chain\Rules {
         $settings['SKIP_IF_NOT_FOUND'] = ($skipIfNotFound === 'Y') ? 'Y' : 'N';
         // системные опции: обновлять дату у неизмененных элементов
         $settings['SYSTEM_REPLACE_DATE'] = ($systemReplaceDate === 'Y') ? 'Y' : 'N';
+        // способ обновления даты: 'sql' — прямой UPDATE b_iblock_element
+        // (без событий/переиндексации), 'update' — старое ядро CIBlockElement
+        $settings['SYSTEM_REPLACE_DATE_MODE'] = ($systemReplaceDateMode === 'sql') ? 'sql' : 'update';
         // режим «импорт по одному элементу»: одна строка за запрос,
         // следующий элемент запускается кнопкой на финальном этапе
         $settings['STEP_BY_STEP'] = ($stepByStep === 'Y') ? 'Y' : 'N';
@@ -2710,10 +3422,351 @@ class Pimport extends Chain\Rules {
             $settings['FINISH_SET_PROP_CODE'] = strtoupper(trim((string)$finishSetPropCode));
             $settings['FINISH_SET_PROP_VALUE'] = (string)$finishSetPropValue;
         }
+        // журнал изменений: пер-профильный режим хранения (независим от
+        // настроек модуля): '' — глобальные настройки, 'days' — свой срок
+        // хранения в днях, 'runs' — хранить записи последних N запусков
+        $settings['HISTORY_MODE'] = in_array($historyMode, ['days', 'runs'], true) ? $historyMode : '';
+        $settings['HISTORY_DAYS'] = max(0, $historyDays);
+        $settings['HISTORY_RUNS'] = max(0, $historyRuns);
         ProfilesTable::update($id, [
             'SETTINGS' => $settings
         ]);
         return ['saved' => true];
+    }
+
+    /**
+     * Очистка журнала изменений профиля (кнопка в редакторе профиля,
+     * показывается при большом количестве записей).
+     */
+    public function historyClearAction(int $id = 0)
+    {
+        $id = (int)$id;
+        if ($id <= 0 || !ProfilesTable::getCount(['=ID' => $id])) {
+            $this->addError(new \Bitrix\Main\Error(
+                Loc::getMessage('AWZ_ALLXLS_API_PROFILES_NOT_FOUND'), 'NOT_FOUND'
+            ));
+            return null;
+        }
+        // право на удаление записей журнала
+        try {
+            if (!\Awz\Allxls\Access\AccessController::can(0, \Awz\Allxls\Access\ActionDictionary::ACTION_HIST_DELETE)) {
+                $this->addError(new \Bitrix\Main\Error(
+                    'Доступ запрещен', 'ACCESS_DENIED'
+                ));
+                return null;
+            }
+        } catch (\Throwable $e) {
+        }
+        $removed = 0;
+        try {
+            $removed = \Awz\Allxls\Services\History::clearProfile($id);
+        } catch (\Throwable $e) {
+            $this->addError(new \Bitrix\Main\Error($e->getMessage(), 'HISTORY_CLEAR_ERROR'));
+            return null;
+        }
+        return ['removed' => $removed];
+    }
+
+    /**
+     * Список запусков профиля для отката изменений (этап 4, блок
+     * «Откат изменений»): записи журнала группируются по RUN_ID
+     * с фильтром по датам. enabled=false — журнал выключен глобально
+     * (JOURNAL_DAYS=0) — UI показывает подсказку, как включить.
+     *
+     * Экшен: awz:allxls.api.pimport.historyrollbacklist
+     */
+    public function historyRollbackListAction(int $id = 0, ?string $runId = null, string $dateFrom = '', string $dateTo = '')
+    {
+        [$id, $filter] = $this->historyRollbackParams($id, $runId, $dateFrom, $dateTo);
+        if ($id <= 0) return null;
+        $filter = $this->historyRollbackEmptyRun($filter, $runId);
+        $enabled = History::enabled();
+        $total = 0;
+        $runs = [];
+        if ($enabled && HistoryTable::ensureTable()) {
+            try {
+                $total = HistoryTable::getCount(['=PROFILE_ID' => $id]);
+                if ($total > 0) {
+                    $runtime = [
+                        new \Bitrix\Main\Entity\ExpressionField('CNT', 'COUNT(%s)', 'ID'),
+                        new \Bitrix\Main\Entity\ExpressionField('MIN_DATE', 'MIN(%s)', 'DATE_CREATE'),
+                        new \Bitrix\Main\Entity\ExpressionField('MAX_DATE', 'MAX(%s)', 'DATE_CREATE'),
+                        new \Bitrix\Main\Entity\ExpressionField('CNT_ADD', "SUM(CASE WHEN %s = 'add' THEN 1 ELSE 0 END)", 'ACTION'),
+                        new \Bitrix\Main\Entity\ExpressionField('CNT_UPDATE', "SUM(CASE WHEN %s = 'update' THEN 1 ELSE 0 END)", 'ACTION'),
+                        new \Bitrix\Main\Entity\ExpressionField('CNT_DELETE', "SUM(CASE WHEN %s = 'delete' THEN 1 ELSE 0 END)", 'ACTION'),
+                    ];
+                    $res = HistoryTable::getList([
+                        'select' => ['RUN_ID', 'CNT', 'MIN_DATE', 'MAX_DATE', 'CNT_ADD', 'CNT_UPDATE', 'CNT_DELETE'],
+                        'filter' => $filter,
+                        'group' => ['RUN_ID'],
+                        'order' => ['MAX_DATE' => 'DESC'],
+                        'runtime' => $runtime,
+                    ]);
+                    while ($row = $res->fetch()) {
+                        $runs[] = [
+                            'run_id' => (string)$row['RUN_ID'],
+                            'date_from' => $row['MIN_DATE'] instanceof \Bitrix\Main\Type\DateTime
+                                ? $row['MIN_DATE']->format('d.m.Y H:i') : '',
+                            'date_to' => $row['MAX_DATE'] instanceof \Bitrix\Main\Type\DateTime
+                                ? $row['MAX_DATE']->format('d.m.Y H:i') : '',
+                            'total' => (int)$row['CNT'],
+                            'add' => (int)$row['CNT_ADD'],
+                            'update' => (int)$row['CNT_UPDATE'],
+                            'delete' => (int)$row['CNT_DELETE'],
+                        ];
+                    }
+                }
+            } catch (\Throwable $e) {
+                $this->addError(new \Bitrix\Main\Error($e->getMessage(), 'HISTORY_ROLLBACK_LIST_ERROR'));
+                return null;
+            }
+        }
+        // откатывать можно только последний запуск с записями:
+        // после его полного отката записи удаляются из журнала и
+        // «последним» становится предыдущий запуск и т.д.
+        $rollableRunId = ($enabled && $total > 0) ? $this->historyRollableRunId($id) : null;
+        foreach ($runs as $i => $run) {
+            $runs[$i]['can_rollback'] = ($run['run_id'] === $rollableRunId);
+        }
+
+        return [
+            'enabled' => $enabled,
+            'total' => $total,
+            'rollable_run_id' => $rollableRunId,
+            'runs' => $runs,
+        ];
+    }
+
+    /**
+     * Шаг отката изменений профиля: за один вызов откатывает до 50 записей
+     * журнала (фильтр RUN_ID/даты, курсор lastId). Кнопка «Откатить» в
+     * блоке «Откат изменений» вызывает экшен цепочкой до done=true.
+     *
+     * Экшен: awz:allxls.api.pimport.historyrollbackstep
+     */
+    public function historyRollbackStepAction(int $id = 0, ?string $runId = null, string $dateFrom = '', string $dateTo = '', int $lastId = 0)
+    {
+        [$id, $filter] = $this->historyRollbackParams($id, $runId, $dateFrom, $dateTo);
+        if ($id <= 0) return null;
+        // право на удаление записей журнала (откат — деструктивное действие)
+        try {
+            if (!\Awz\Allxls\Access\AccessController::can(0, \Awz\Allxls\Access\ActionDictionary::ACTION_HIST_DELETE)) {
+                $this->addError(new \Bitrix\Main\Error('Доступ запрещен', 'ACCESS_DENIED'));
+                return null;
+            }
+        } catch (\Throwable $e) {
+        }
+        // откатывать можно только последний запуск с записями журнала
+        $rollable = $this->historyRollableRunId($id);
+        if (trim($runId) !== '' && $rollable !== null && $rollable !== trim($runId)) {
+            $this->addError(new \Bitrix\Main\Error(
+                'Откат доступен только для последнего запуска — сначала откатите его',
+                'ROLLBACK_NOT_LAST'
+            ));
+            return null;
+        }
+        $filter = $this->historyRollbackEmptyRun($filter, $runId);
+        // блокировка профиля на время отката (та же блокировка, что у cron-прогона):
+        // импорт/cron запустить нельзя, маркер ROLLBACK_RUNNING в PROCESS отличает
+        // замок отката от замка упавшего cron; снимается на последнем шаге (done)
+        try {
+            $rollbackLocked = false;
+            $profileRow = ProfilesTable::getRow(['select' => ['SETTINGS'], 'filter' => ['=ID' => $id]]);
+            $rollSt = is_array($profileRow['SETTINGS'] ?? null) ? $profileRow['SETTINGS'] : [];
+            $rollProc = is_array($rollSt['PROCESS'] ?? null) ? $rollSt['PROCESS'] : [];
+            $isOurRollback = !empty($rollProc['ROLLBACK_RUNNING']);
+            if (\Awz\Allxls\Cron\Runner::isProfileLocked($id)) {
+                if (!$isOurRollback) {
+                    // живой cron-прогон? (heartbeat свежий) — откат запрещен
+                    $alive = \Awz\Allxls\Cron\Runner::cronHeartbeat($id);
+                    if ($alive > 0 && (time() - $alive) < \Awz\Allxls\Cron\Runner::CRON_DEAD_AFTER) {
+                        $this->addError(new \Bitrix\Main\Error(
+                            'Импорт профиля выполняется — откат недоступен до завершения',
+                            'PROFILE_LOCKED'
+                        ));
+                        return null;
+                    }
+                    // замок умершего cron-процесса — снимаем и захватываем заново
+                    \Awz\Allxls\Cron\Runner::releaseLock($id);
+                    if (!\Awz\Allxls\Cron\Runner::acquireLock($id)) {
+                        $this->addError(new \Bitrix\Main\Error('Профиль заблокирован', 'PROFILE_LOCKED'));
+                        return null;
+                    }
+                } else {
+                    // наш замок отката — обновляем время (защита от протухания)
+                    ProfilesTable::update($id, [
+                        'CRON_START_TIME' => \Bitrix\Main\Type\DateTime::createFromTimestamp(time()),
+                    ]);
+                }
+            } elseif (!\Awz\Allxls\Cron\Runner::acquireLock($id)) {
+                $this->addError(new \Bitrix\Main\Error('Профиль заблокирован', 'PROFILE_LOCKED'));
+                return null;
+            }
+            if (!$isOurRollback) {
+                $rollProc['ROLLBACK_RUNNING'] = 'Y';
+                $rollSt['PROCESS'] = $rollProc;
+                ProfilesTable::update($id, ['SETTINGS' => $rollSt]);
+            }
+            $rollbackLocked = true;
+        } catch (\Throwable $e) {
+            $this->addError(new \Bitrix\Main\Error($e->getMessage(), 'ROLLBACK_LOCK_ERROR'));
+            return null;
+        }
+        $limit = 50;
+        $success = 0;
+        $fail = 0;
+        $processed = 0;
+        $newLastId = $lastId;
+        if (HistoryTable::ensureTable()) {
+            try {
+                // откат — от поздних изменений к ранним: последняя запись
+                // журнала откатывается первой, курсор lastId идет вниз
+                $res = HistoryTable::getList([
+                    'select' => ['ID'],
+                    'filter' => $filter + ['<ID' => $lastId === 0 ? PHP_INT_MAX : $lastId],
+                    'order' => ['ID' => 'DESC'],
+                    'limit' => $limit,
+                ]);
+                while ($row = $res->fetch()) {
+                    $recordId = (int)$row['ID'];
+                    $newLastId = $recordId;
+                    $result = History::rollback($recordId);
+                    if (!empty($result['success'])) {
+                        $success++;
+                    } else {
+                        $fail++;
+                    }
+                    $processed++;
+                }
+            } catch (\Throwable $e) {
+                $this->addError(new \Bitrix\Main\Error($e->getMessage(), 'HISTORY_ROLLBACK_STEP_ERROR'));
+                return null;
+            }
+        }
+        $done = $processed < $limit;
+        if ($done) {
+            // откат завершен — разблокируем профиль и снимаем маркер отката
+            try {
+                \Awz\Allxls\Cron\Runner::releaseLock($id);
+                $profileRow = ProfilesTable::getRow(['select' => ['SETTINGS'], 'filter' => ['=ID' => $id]]);
+                $rollSt = is_array($profileRow['SETTINGS'] ?? null) ? $profileRow['SETTINGS'] : [];
+                if (is_array($rollSt['PROCESS'] ?? null)) {
+                    unset($rollSt['PROCESS']['ROLLBACK_RUNNING']);
+                    ProfilesTable::update($id, ['SETTINGS' => $rollSt]);
+                }
+            } catch (\Throwable $e) {
+            }
+        }
+        return [
+            'processed' => $processed,
+            'success' => $success,
+            'fail' => $fail,
+            'last_id' => $newLastId,
+            'done' => $done,
+        ];
+    }
+
+    /**
+     * Общие проверки экшенов отката: профиль существует, фильтр дат
+     * (от начала дня dateFrom до конца дня dateTo) + RUN_ID.
+     * @return array [id, filter]
+     */
+    protected function historyRollbackParams(int $id, ?string $runId, string $dateFrom, string $dateTo): array
+    {
+        $id = (int)$id;
+        $runId = (string)$runId;
+        if ($id <= 0 || !ProfilesTable::getCount(['=ID' => $id])) {
+            $this->addError(new \Bitrix\Main\Error(
+                Loc::getMessage('AWZ_ALLXLS_API_PROFILES_NOT_FOUND'), 'NOT_FOUND'
+            ));
+            return [0, []];
+        }
+        $filter = ['=PROFILE_ID' => $id];
+        if (trim($runId) !== '') {
+            $filter['=RUN_ID'] = $runId;
+        }
+        $from = trim((string)$dateFrom);
+        if ($from !== '') {
+            $ts = strtotime($from . ' 00:00:00');
+            if ($ts > 0) {
+                $filter['>=DATE_CREATE'] = \Bitrix\Main\Type\DateTime::createFromTimestamp($ts);
+            }
+        }
+        $to = trim((string)$dateTo);
+        if ($to !== '') {
+            $ts = strtotime($to . ' 23:59:59');
+            if ($ts > 0) {
+                $filter['<=DATE_CREATE'] = \Bitrix\Main\Type\DateTime::createFromTimestamp($ts);
+            }
+        }
+        return [$id, $filter];
+    }
+
+    /**
+     * Группа «Без маркера запуска» (RUN_ID='' — записи старых прогонов):
+     * при явном выборе этой группы фильтруем строго по пустому RUN_ID
+     * (пустой runId без маркера = без фильтра по запуску).
+     */
+    protected function historyRollbackEmptyRun(array $filter, ?string $runId): array
+    {
+        $emptyOnly = \Bitrix\Main\Context::getCurrent()->getRequest()->get('runEmpty') === 'Y';
+        if ($emptyOnly && trim($runId) === '') {
+            $filter['=RUN_ID'] = '';
+        }
+        return $filter;
+    }
+
+    /**
+     * ID последнего запуска с записями журнала (единственный доступный
+     * для отката): записи последнего запуска удаляются при откате, после
+     * чего «последним» становится предыдущий запуск и т.д.
+     */
+    protected function historyRollableRunId(int $profileId): ?string
+    {
+        try {
+            if (!HistoryTable::ensureTable()) return null;
+            $res = HistoryTable::getList([
+                'select' => ['RUN_ID'],
+                'filter' => ['=PROFILE_ID' => $profileId],
+                'group' => ['RUN_ID'],
+                'order' => ['MAX_DATE' => 'DESC'],
+                'limit' => 1,
+                'runtime' => [
+                    new \Bitrix\Main\Entity\ExpressionField('MAX_DATE', 'MAX(%s)', 'DATE_CREATE'),
+                ],
+            ]);
+            if ($row = $res->fetch()) {
+                return (string)$row['RUN_ID'];
+            }
+        } catch (\Throwable $e) {
+        }
+        return null;
+    }
+
+    /**
+     * Полная очистка журнала изменений (кнопка «Очистить журнал»
+     * в списке журнала изменений).
+     */
+    public function historyClearAllAction()
+    {
+        // право на удаление записей журнала
+        try {
+            if (!\Awz\Allxls\Access\AccessController::can(0, \Awz\Allxls\Access\ActionDictionary::ACTION_HIST_DELETE)) {
+                $this->addError(new \Bitrix\Main\Error('Доступ запрещен', 'ACCESS_DENIED'));
+                return null;
+            }
+        } catch (\Throwable $e) {
+        }
+        try {
+            $result = \Awz\Allxls\Services\History::clearAll();
+        } catch (\Throwable $e) {
+            $this->addError(new \Bitrix\Main\Error($e->getMessage(), 'HISTORY_CLEAR_ERROR'));
+            return null;
+        }
+        return [
+            'removed' => (int)$result['removed'],
+            'partial' => !empty($result['partial']),
+        ];
     }
 
     /**
@@ -2828,7 +3881,7 @@ class Pimport extends Chain\Rules {
     /**
      * Установка значения свойства элементам по завершении импорта
      * (опции FINISH_SET_PROP_CODE/FINISH_SET_PROP_VALUE): элементам инфоблока,
-     * обновлявшимся с момента старта прогона (RUN_STARTED), ставится
+     * НЕ обновлявшимся с момента старта прогона (RUN_STARTED), ставится
      * PROPERTY_<код> = <значение>; если RUN_STARTED нет — всем элементам
      * инфоблока. Пустой код свойства — опция выключена.
      *
@@ -2846,28 +3899,50 @@ class Pimport extends Chain\Rules {
         $value = (string)($settings['FINISH_SET_PROP_VALUE'] ?? '');
         try {
             $filter = ['IBLOCK_ID' => $iblockId];
-            $runStarted = (int)($settings['PROCESS']['RUN_STARTED'] ?? 0);
+            // порог по охвату (как у очистки устаревших элементов):
+            // 'profile' — завершенные прогоны текущего профиля,
+            // 'section' — завершенные прогоны профилей раздела с тем же инфоблоком;
+            // fallback — старт текущего прогона (RUN_STARTED)
+            $scope = (string)($settings['FINISH_CLEAN_SCOPE'] ?? 'profile');
+            $scopeSection = ($scope === 'section')
+                ? (int)($this->profileData['SECTION_ID'] ?? 0) : null;
+            $runStarted = \Awz\Allxls\Services\iblock::getFinishStartedThreshold((int)$id, $scopeSection, $iblockId);
+            if ($runStarted <= 0) {
+                $runStarted = (int)($settings['PROCESS']['RUN_STARTED'] ?? 0);
+            }
             if ($runStarted > 0) {
-                $filter['>=TIMESTAMP_X'] = \Bitrix\Main\Type\DateTime::createFromTimestamp($runStarted);
+                // элементы, не обновлявшиеся с момента порога
+                $filter['<TIMESTAMP_X'] = \Bitrix\Main\Type\DateTime::createFromTimestamp($runStarted);
             }
             $updated = 0;
             $lastId = 0;
+            $historyOn = History::enabled();
             while (true) {
                 $rs = \CIBlockElement::GetList(
                     ['ID' => 'ASC'],
                     $filter + ['>ID' => $lastId],
                     false,
                     ['nTopCount' => 500],
-                    ['ID']
+                    $historyOn ? ['ID', 'PROPERTY_' . $propCode] : ['ID']
                 );
                 $ids = [];
                 while ($row = $rs->Fetch()) {
-                    $ids[] = (int)$row['ID'];
+                    $ids[] = ['ID' => (int)$row['ID'], 'OLD' => (string)($row['PROPERTY_' . $propCode . '_VALUE'] ?? '')];
                     $lastId = (int)$row['ID'];
                 }
                 if (!$ids) break;
-                foreach ($ids as $elementId) {
-                    \CIBlockElement::SetPropertyValuesEx($elementId, $iblockId, [$propCode => $value]);
+                foreach ($ids as $row) {
+                    \CIBlockElement::SetPropertyValuesEx($row['ID'], $iblockId, [$propCode => $value]);
+                    // запись в журнал изменений: установка свойства финализацией
+                    if ($historyOn) {
+                        History::log(
+                            HistoryTable::ACTION_UPDATE,
+                            (int)$id, (string)$iblockId, (string)$row['ID'],
+                            ['PROPERTY_' . $propCode . '_VALUE' => $row['OLD']],
+                            ['PROPERTY_' . $propCode . '_VALUE' => $value],
+                            'iblock'
+                        );
+                    }
                     $updated++;
                 }
             }
@@ -2955,10 +4030,20 @@ class Pimport extends Chain\Rules {
         ]);
         // сброс кеша инфоблока при принудительном завершении импорта
         $this->clearIblockCache($id, $settings);
-        // установка значения свойства элементам (опция финализации)
-        $this->applyFinishProp($id, $settings);
-        // планирование очистки устаревших элементов (агент)
-        $this->scheduleFinishClean($id, $settings);
+        // опции «после завершения импорта» — пошагово в пределах лимита
+        // времени шага: очистка устаревших элементов и свойство по завершении
+        if ($this->finishPending($settings)) {
+            $this->profileData = ProfilesTable::getById($id)->fetch();
+            $complete = $this->runFinishSteps($id, microtime(true) + self::FINISH_STEP_TIME_LIMIT);
+            $rowFin = ProfilesTable::getById($id)->fetch();
+            $stFin = is_array($rowFin['SETTINGS'] ?? null) ? $rowFin['SETTINGS'] : [];
+            if (!$complete) {
+                // не успели в этом запросе: свойство ставится сразу (как
+                // раньше), остаток устаревших элементов дочистит агент
+                $this->applyFinishProp($id, $stFin);
+                $this->scheduleFinishClean($id, $stFin);
+            }
+        }
         return ['finished' => true];
     }
 
@@ -2971,7 +4056,7 @@ class Pimport extends Chain\Rules {
      * копии, на которые ссылаются состояния профилей (PROCESS.TMP_FILE),
      * не удаляются; прочие файлы — старше одного дня.
      */
-    protected function cleanupTmpDir(): void
+    public function cleanupTmpDir(): void
     {
         try {
             $docRoot = \Bitrix\Main\Application::getDocumentRoot();
@@ -2980,59 +4065,110 @@ class Pimport extends Chain\Rules {
 
             // копии, на которые ссылается состояние любого профиля, не трогаем
             $protected = [];
-            $rs = ProfilesTable::getList(['select' => ['SETTINGS']]);
-            while ($row = $rs->fetch()) {
-                $tmp = (string)(($row['SETTINGS']['PROCESS']['TMP_FILE'] ?? ''));
-                if ($tmp !== '') {
-                    $protected[strtolower(str_replace('\\', '/', $tmp))] = true;
+            try {
+                $rs = ProfilesTable::getList(['select' => ['SETTINGS']]);
+                while ($row = $rs->fetch()) {
+                    $settingsRow = is_array($row['SETTINGS'] ?? null) ? $row['SETTINGS'] : [];
+                    $processRow = is_array($settingsRow['PROCESS'] ?? null) ? $settingsRow['PROCESS'] : [];
+                    $tmp = (string)($processRow['TMP_FILE'] ?? '');
+                    if ($tmp !== '') {
+                        // сравнение по имени файла: устойчиво к расхождению
+                        // docroot/симлинков между записью в БД и файловой системой
+                        $protected[strtolower(basename(str_replace('\\', '/', $tmp)))] = true;
+                    }
                 }
+            } catch (\Throwable $e) {
+                // не удалось собрать список активных копий — чистим только по возрасту
+                Logger::warning('Очистка временных копий: не удалось получить активные копии', [
+                    'error' => $e->getMessage(),
+                ]);
             }
 
-            $keepPerProfile = 3;
+            // 1 копия на профиль: копия пересоздается при каждом старте,
+            // старые не нужны (активная копия состояния защищена отдельно)
+            $keepPerProfile = 1;
             $edge = time() - 86400;
             $removed = 0;
+            $failed = [];
+            $protectedCnt = 0;
 
             // группируем файлы по id профиля (awz_allxls_{id}_{hash}.ext)
+            // opendir/readdir вместо DirectoryIterator: итератор бросает
+            // UnexpectedValueException при гонке с удалением — и вся
+            // очистка молча отменялась catch-ом
             $byProfile = [];
             $others = [];
-            foreach (new \DirectoryIterator($dir) as $file) {
-                if ($file->isDot() || !$file->isFile()) continue;
-                if (preg_match('/^awz_allxls_(\d+)_/', $file->getFilename(), $m)) {
-                    $byProfile[(int)$m[1]][] = $file;
+            $scanned = 0;
+            $dh = @opendir($dir);
+            if ($dh === false) {
+                Logger::warning('Очистка временных копий: папка не открыта', ['dir' => 'upload/tmp/awz.allxls']);
+                return;
+            }
+            while (($fname = readdir($dh)) !== false) {
+                if ($fname === '.' || $fname === '..') continue;
+                $path = $dir . '/' . $fname;
+                if (!@is_file($path)) continue;
+                $scanned++;
+                if (preg_match('/^awz_allxls_(\d+)_/', $fname, $m)) {
+                    $byProfile[(int)$m[1]][] = ['name' => strtolower($fname), 'path' => $path, 'mtime' => @filemtime($path) ?: 0];
                 } else {
-                    $others[] = $file;
+                    $others[] = ['name' => strtolower($fname), 'path' => $path, 'mtime' => @filemtime($path) ?: 0];
                 }
             }
+            closedir($dh);
 
             foreach ($byProfile as $profileId => $files) {
                 // сортировка по времени модификации: новые первыми
                 usort($files, static function ($a, $b) {
-                    return $b->getMTime() <=> $a->getMTime();
+                    return $b['mtime'] <=> $a['mtime'];
                 });
-                foreach ($files as $i => $file) {
-                    $path = strtolower(str_replace('\\', '/', $file->getPathname()));
-                    if (isset($protected[$path])) continue; // активная копия состояния
+                foreach ($files as $i => $f) {
+                    if (isset($protected[$f['name']])) { $protectedCnt++; continue; } // активная копия состояния
                     if ($i < $keepPerProfile) continue;     // 3 последних на профиль
-                    if (@unlink($file->getPathname())) $removed++;
+                    if (@unlink($f['path'])) $removed++;
+                    else $failed[] = basename($f['path']);
                 }
             }
 
             // файлы вне схемы именования профилей — по возрасту (старше суток)
-            foreach ($others as $file) {
-                $path = strtolower(str_replace('\\', '/', $file->getPathname()));
-                if (isset($protected[$path])) continue;
-                if ($file->getMTime() >= $edge) continue;
-                if (@unlink($file->getPathname())) $removed++;
+            foreach ($others as $f) {
+                if (isset($protected[$f['name']])) { $protectedCnt++; continue; }
+                if ($f['mtime'] >= $edge) continue;
+                if (@unlink($f['path'])) $removed++;
+                else $failed[] = basename($f['path']);
             }
 
-            if ($removed > 0) {
-                Logger::info('Очистка временных копий: удалено файлов', [
-                    'removed' => $removed,
-                    'dir' => 'upload/tmp/awz.allxls',
-                ]);
-            }
+            Logger::info('Очистка временных копий: итог', [
+                'dir' => 'upload/tmp/awz.allxls',
+                'scanned' => $scanned,
+                'removed' => $removed,
+                'protected' => $protectedCnt,
+                'failed' => array_slice($failed, 0, 10),
+                'profiles' => count($byProfile),
+            ]);
         } catch (\Throwable $e) {
             Logger::error('Ошибка очистки временных копий', ['error' => $e->getMessage()]);
+        }
+    }
+
+    /**
+     * Периодическая очистка временных копий вне импорта (вызывается из
+     * суточного агента очистки журнала — History::cleanAgent): гарантия,
+     * что /upload/tmp/awz.allxls не растет бесконечно, даже если ни один
+     * профиль не перезапускался (cleanupTmpDir также вызывается при
+     * сбросе состояния и создании новой копии).
+     */
+    public static function cleanupTmpAgent(): void
+    {
+        try {
+            if (!\Bitrix\Main\Loader::includeModule('awz.allxls')) {
+                return;
+            }
+            (new self())->cleanupTmpDir();
+        } catch (\Throwable $e) {
+            Logger::warning('Ошибка очистки временных копий (агент)', [
+                'error' => $e->getMessage(),
+            ]);
         }
     }
 
@@ -3053,6 +4189,7 @@ class Pimport extends Chain\Rules {
             'ERRORS' => [],
             'COL_STATS' => [],
             'SHEET_TOTALS' => [],
+            'SHEET_SCAN' => [],
             'DONE' => 'N',
             'UPDATED' => date('Y-m-d H:i:s'),
         ];
@@ -3118,6 +4255,10 @@ class Pimport extends Chain\Rules {
             'XML_POS' => !empty($this->xmlPosMap)
                 ? $this->xmlPosMap
                 : (is_array($oldProcess['XML_POS'] ?? null) ? $oldProcess['XML_POS'] : []),
+            // курсоры пошагового скана итогов (пустая карта не затирает сохраненное)
+            'SHEET_SCAN' => !empty($this->sheetScanMap)
+                ? $this->sheetScanMap
+                : (is_array($oldProcess['SHEET_SCAN'] ?? null) ? $oldProcess['SHEET_SCAN'] : []),
             // счетчик повторных попыток текущей строки (сброс после успеха)
             'RETRY' => $done ? 0 : $retry,
             'DONE' => $done ? 'Y' : 'N',

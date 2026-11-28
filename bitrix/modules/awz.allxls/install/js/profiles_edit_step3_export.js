@@ -149,6 +149,8 @@
                 TRIM: col.TRIM === 'Y' ? 'Y' : 'N',
                 CASE: ['lower', 'upper', 'firstupper'].indexOf(col.CASE) >= 0 ? col.CASE : '',
                 DELIMETER: typeof col.DELIMETER === 'string' && col.DELIMETER !== '' ? col.DELIMETER : ', ',
+                PATH_DELIMETER: typeof col.PATH_DELIMETER === 'string' && col.PATH_DELIMETER !== '' ? col.PATH_DELIMETER : '|',
+                SECTION_VALUE: ['id', 'code', 'xml_id'].indexOf(col.SECTION_VALUE) >= 0 ? col.SECTION_VALUE : '',
                 RULES: rules
             };
         },
@@ -157,7 +159,9 @@
          * Есть ли у колонки нестандартные настройки (для подсветки шестеренки).
          */
         columnHasOptions: function (col) {
-            return col.TRIM === 'Y' || !!col.CASE || (col.DELIMETER !== ', ') || !!(col.RULES && col.RULES.length);
+            return col.TRIM === 'Y' || !!col.CASE || (col.DELIMETER !== ', ')
+                || ((col.PATH_DELIMETER || '|') !== '|') || !!col.SECTION_VALUE
+                || !!(col.RULES && col.RULES.length);
         },
 
         /**
@@ -427,6 +431,13 @@
                                 col.TRIM = settings.TRIM === 'Y' ? 'Y' : 'N';
                                 col.CASE = ['lower', 'upper', 'firstupper'].indexOf(settings.CASE) >= 0 ? settings.CASE : '';
                                 col.DELIMETER = settings.DELIMETER && settings.DELIMETER !== '' ? settings.DELIMETER : ', ';
+                                // опции полей разделов: диалог отдает их только
+                                // для полей разделов (IBLOCK_SECTION* / CATEGORY_PATH),
+                                // для остальных полей текущие значения сохраняются
+                                if (typeof settings.PATH_DELIMETER !== 'undefined' || typeof settings.SECTION_VALUE !== 'undefined') {
+                                    col.PATH_DELIMETER = settings.PATH_DELIMETER && settings.PATH_DELIMETER !== '' ? settings.PATH_DELIMETER : '|';
+                                    col.SECTION_VALUE = ['id', 'code', 'xml_id'].indexOf(settings.SECTION_VALUE) >= 0 ? settings.SECTION_VALUE : '';
+                                }
                                 col.RULES = settings.RULES || [];
                                 popup.close();
                                 self.render();
@@ -459,6 +470,8 @@
                         TRIM: col.TRIM || 'N',
                         CASE: col.CASE || '',
                         DELIMETER: col.DELIMETER || ', ',
+                        PATH_DELIMETER: col.PATH_DELIMETER || '|',
+                        SECTION_VALUE: col.SECTION_VALUE || '',
                         RULES: col.RULES || []
                     }
                 }

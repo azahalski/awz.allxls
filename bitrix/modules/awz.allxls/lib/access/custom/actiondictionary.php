@@ -24,5 +24,7 @@ class ActionDictionary extends Permission\ActionDictionary
 	public const ACTION_IMPORT_EDIT = "importedit";
 	public const ACTION_IMPORT_DELETE = "importdelete";
 	public const ACTION_IMPORT_LOAD = "importload";
+	public const ACTION_HIST_VIEW = "historyview";
+	public const ACTION_HIST_DELETE = "historydelete";
 	/*awz.gen end - !!!nodelete*/
 }

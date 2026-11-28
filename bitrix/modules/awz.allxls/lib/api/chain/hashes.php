@@ -25,9 +25,17 @@ class Hashes extends Stats {
     /** @var array|null набор ROW_HASH профиля в памяти (опция HASH_MEM_CACHE=Y, null — не загружен); ключ ROW_HASH => ELEMENT_ID */
     protected ?array $hashMemSet = null;
 
+    /** @var bool набор в памяти недоступен (ошибка БД или превышен лимит) — дедуп запросами в БД */
+    protected bool $hashMemFailed = false;
+
     /** @var string маркер ELEMENT_ID для строк, пропущенных по правилам сопоставления (элемент не создается) */
     protected const HASH_SKIP_MARK = 'skip';
 
+
+    protected function tracePhase(int $profileId, string $phase, array $context = []): void
+    {
+        Logger::debug('Фаза импорта: '.$phase, $context + ['profile_id' => $profileId, 'phase' => $phase]);
+    }
 
     protected function touchHashElement(int $profileId, string $rowHash, array $settings): void
 {
@@ -38,30 +46,46 @@ class Hashes extends Stats {
     try {
         if ($this->hashMemSet !== null) {
             // ELEMENT_ID из набора в памяти (без запроса в БД на каждую строку)
-            $elementId = (int)($this->hashMemSet[$rowHash] ?? 0);
+            $rawElementId = (string)($this->hashMemSet[$rowHash] ?? '');
         } else {
-            $elementId = (int)ProfilesHashesTable::getRowElementId($profileId, $rowHash);
+            $rawElementId = ProfilesHashesTable::getRowElementId($profileId, $rowHash);
         }
+        $elementId = (int)$rawElementId;
         if ($elementId <= 0) {
             // ELEMENT_ID в хеше пуст или это маркер пропуска по правилам
             // (HASH_SKIP_MARK): элемента нет — обновлять нечего
             Logger::debug(
-                'ELEMENT_ID не найден в хеше строки — дата не обновлена',
-                ['profile_id' => $profileId, 'row_hash' => $rowHash]
+                $rawElementId === 'skip'
+                    ? 'Хеш строки с маркером skip (пропуск по правилам в прошлом прогоне) — элемента нет, дата не обновляется'
+                    : 'ELEMENT_ID не найден в хеше строки — дата не обновлена',
+                ['profile_id' => $profileId, 'row_hash' => $rowHash, 'element_id_raw' => $rawElementId]
             );
             return;
         }
-        $destType = (string)($this->profileData['SETTINGS']['DEST_TYPE'] ?? '');
+        $settingsAll = (array)($this->profileData['SETTINGS'] ?? []);
+        $destType = (string)($settingsAll['DEST_TYPE'] ?? '');
+        $entityId = $this->profileEntityId($settingsAll);
+        if ($entityId <= 0) return;
+        // способ обновления даты: 'sql' — прямой UPDATE, 'update' — старое ядро
+        $touchMode = ((string)($settings['SYSTEM_REPLACE_DATE_MODE'] ?? 'update') === 'sql') ? 'sql' : 'update';
+        if ($touchMode === 'sql') {
+            // SQL-режим: ID копятся в очередь и сбрасываются одним
+            // UPDATE ... IN в конце хита (flushTouchQueue) — вместо
+            // отдельного запроса на каждый пропущенный элемент
+            $this->touchQueue[(string)$entityId][$elementId] = true;
+            return;
+        }
         /** @var \Awz\Allxls\Services\Base $entityService */
         $entityService = $this->resolveService($destType);
         // замер времени обновления даты — в импорт-классе
-        $this->svcTime('touch', function () use ($entityService, $settings, $elementId) {
-            Handlers::withImportFlag(function () use ($entityService, $settings, $elementId) {
+        $this->svcTime('touch', function () use ($entityService, $settings, $elementId, $entityId, $touchMode) {
+            Handlers::withImportFlag(function () use ($entityService, $settings, $elementId, $entityId, $touchMode) {
                 $entityService->touchElement(
-                    (string)($settings['IBLOCK_ID'] ?? ''),
-                    $elementId
+                    (string)$entityId,
+                    $elementId,
+                    $touchMode
                 );
-            }, (string)($settings['IBLOCK_ID'] ?? ''));
+            }, (string)$entityId);
         });
     } catch (\Throwable $e) {
         Logger::error(
@@ -71,6 +95,46 @@ class Hashes extends Stats {
     }
     self::perfAccum('touch_hash', microtime(true) - $__perfT0);
 }
+
+    /** @var array очередь touch (SYSTEM_REPLACE_DATE_MODE=sql): entityId => [elementId => true] */
+    protected array $touchQueue = [];
+
+    /**
+     * Сброс очереди touch одним батч-запросом (в конце хита импорта).
+     */
+    protected function flushTouchQueue(): void
+    {
+        if (!$this->touchQueue) {
+            return;
+        }
+        $settingsAll = (array)($this->profileData['SETTINGS'] ?? []);
+        $destType = (string)($settingsAll['DEST_TYPE'] ?? '');
+        foreach ($this->touchQueue as $entityId => $ids) {
+            $ids = array_map('intval', array_keys($ids));
+            if (!$ids) continue;
+            try {
+                /** @var \Awz\Allxls\Services\Base $entityService */
+                $entityService = $this->resolveService($destType);
+                $this->svcTime('touch', function () use ($entityService, $entityId, $ids) {
+                    Handlers::withImportFlag(function () use ($entityService, $entityId, $ids) {
+                        if (method_exists($entityService, 'touchElements')) {
+                            $entityService->touchElements((string)$entityId, $ids);
+                        } else {
+                            foreach ($ids as $touchId) {
+                                $entityService->touchElement((string)$entityId, $touchId, 'sql');
+                            }
+                        }
+                    }, (string)$entityId);
+                });
+            } catch (\Throwable $e) {
+                Logger::error(
+                    'Ошибка батч-обновления даты неизмененных элементов',
+                    ['entity_id' => $entityId, 'count' => count($ids), 'error' => $e->getMessage()]
+                );
+            }
+        }
+        $this->touchQueue = [];
+    }
     protected function checkHashSafe(int $profileId, string $rowHash): bool
 {
     if ($this->hashMemSet !== null) {
@@ -121,6 +185,18 @@ class Hashes extends Stats {
         ProfilesHashesTable::saveRowHash($profileId, $rowHash, $elementId, $entityId);
         self::perfAccum('hash_save', microtime(true) - $__perfT0);
         if ($this->hashMemSet !== null && $rowHash !== '') {
+            // защита по памяти: набор растет на каждый новый хеш в рамках
+            // хита (на прогоне-пропуске — 2 хеша на строку); при превышении
+            // лимита набор сбрасывается — дедуп уходит на запросы в БД
+            if (count($this->hashMemSet) >= \Awz\Allxls\Api\Pimport::HASH_MEM_MAX_ROWS) {
+                $this->hashMemSet = null;
+                $this->hashMemFailed = true;
+                Logger::info(
+                    'Набор хешей в памяти превысил лимит — дедуп переведен на запросы в БД',
+                    ['profile_id' => $profileId, 'limit' => \Awz\Allxls\Api\Pimport::HASH_MEM_MAX_ROWS]
+                );
+                return;
+            }
             $this->hashMemSet[$rowHash] = $elementId;
         }
     } catch (\Throwable $e) {

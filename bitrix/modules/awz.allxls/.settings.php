@@ -26,8 +26,23 @@ return [
             'awz.allxls.iblock' => [
                 'className' => '\Awz\Allxls\Services\iblock',
             ],
+            'awz.allxls.hlblock' => [
+                'className' => '\Awz\Allxls\Services\hlblock',
+            ],
             'awz.allxls.iblockexport' => [
                 'className' => '\Awz\Allxls\Services\iblockexport',
+            ],
+            'awz.allxls.hlblockexport' => [
+                'className' => '\Awz\Allxls\Services\hlblockexport',
+            ],
+            'awz.allxls.ormexport' => [
+                'className' => '\Awz\Allxls\Services\ormexport',
+            ],
+            'awz.allxls.iblockhistory' => [
+                'className' => '\Awz\Allxls\Services\Historyiblock',
+            ],
+            'awz.allxls.hlblockhistory' => [
+                'className' => '\Awz\Allxls\Services\Historyhlblock',
             ],
         ],
         'readonly' => true,

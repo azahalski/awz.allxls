@@ -10,6 +10,7 @@ use Awz\Allxls\Helper\FastXlsReader;
 use Awz\Allxls\Helper\ProfilesHelper;
 use Awz\Allxls\Access\Custom\ActionDictionary;
 use Awz\Allxls\Tables\ProfilesTable;
+use Awz\Allxls\Tables\ProfilesHashesTable;
 use Awz\Allxls\Cron\Runner as CronRunner;
 use Awz\Allxls\Cron\Schedule as CronSchedule;
 use Awz\Allxls\Cron\Agents as CronAgents;
@@ -81,10 +82,126 @@ class Profiles extends \Bitrix\Main\Engine\Controller {
                     new ActionFilter\Authentication(),
                     new ActionFilter\CloseSession(),
                 ]
+            ],
+            'copy'=>[
+                'prefilters' => [
+                    new ActionFilter\Authentication(),
+                    new ActionFilter\CloseSession(),
+                ]
+            ],
+            'clearhashes'=>[
+                'prefilters' => [
+                    new ActionFilter\Authentication(),
+                    new ActionFilter\CloseSession(),
+                ]
             ]
         ];
 
         return $config;
+    }
+
+    /**
+     * Проверка прав модуля перед выполнением действия (защита от IDOR:
+     * чтение/изменение произвольного профиля по id без права).
+     * Чтение — ACTION_IMPORT_VIEW/ACTION_EXPORT_VIEW (по типу профиля),
+     * изменение — ACTION_IMPORT_ADD/EDIT/ACTION_EXPORT_ADD/EDIT.
+     * Действия без привязки к профилю (propertycheck/ufcheck/externals*,
+     * externalinfo) — оба права чтения/соответствующее право изменения
+     * хотя бы одного типа.
+     *
+     * @param \Bitrix\Main\Engine\Action $action
+     * @return bool
+     */
+    public function processBeforeAction(\Bitrix\Main\Engine\Action $action)
+    {
+        if (!parent::processBeforeAction($action)) return false;
+        if (defined('BX_COMP_MANAGED_CACHE') && BX_COMP_MANAGED_CACHE) {
+            // защита не должна ломать композит — проверки прав работают и в нем
+        }
+
+        $name = (string)$action->getName();
+        if ($name === 'forward') return true;
+
+        // чтение/состояние: право VIEW по типу профиля
+        $viewActions = [
+            'settings' => true, 'filecachestatus' => true, 'fields' => true,
+            'cronstatus' => true, 'externals' => true, 'externalinfo' => true,
+            'propertycheck' => true, 'ufcheck' => true,
+        ];
+        // изменение: право ADD (создание/копирование) или EDIT
+        $addActions = ['save' => true, 'copy' => true];
+        $editActions = [
+            'savefile' => true, 'savesettings' => true, 'createproperty' => true,
+            'createuf' => true, 'cronsave' => true, 'clearhashes' => true,
+        ];
+
+        $isView = isset($viewActions[$name]);
+        $isEdit = isset($addActions[$name]) || isset($editActions[$name]);
+        if (!$isView && !$isEdit) return true;
+
+        // тип профиля (import/export) — по id из запроса, если он есть
+        $typeCode = null;
+        $id = (int)\Bitrix\Main\Context::getCurrent()->getRequest()->get('id');
+        if ($id > 0) {
+            try {
+                $row = ProfilesTable::getList([
+                    'select' => ['TYPE'],
+                    'filter' => ['=ID' => $id],
+                    'limit' => 1,
+                ])->fetch();
+                if ($row) $typeCode = ((string)($row['TYPE'] ?? '') === 'export') ? 'export' : 'import';
+            } catch (\Throwable $e) {
+            }
+        }
+
+        if ($isView) {
+            if ($typeCode === 'export') {
+                $allowed = AccessController::can(0, ActionDictionary::ACTION_EXPORT_VIEW);
+            } elseif ($typeCode === 'import') {
+                $allowed = AccessController::can(0, ActionDictionary::ACTION_IMPORT_VIEW);
+            } else {
+                $allowed = AccessController::can(0, ActionDictionary::ACTION_IMPORT_VIEW)
+                    || AccessController::can(0, ActionDictionary::ACTION_EXPORT_VIEW);
+            }
+            if (!$allowed) {
+                $this->addError(new \Bitrix\Main\Error('Доступ запрещен', 'ACCESS_DENIED'));
+                return false;
+            }
+            return true;
+        }
+
+        // действия изменения
+        if ($typeCode === 'export') {
+            $addCode = ActionDictionary::ACTION_EXPORT_ADD;
+            $editCode = ActionDictionary::ACTION_EXPORT_EDIT;
+        } elseif ($typeCode === 'import') {
+            $addCode = ActionDictionary::ACTION_IMPORT_ADD;
+            $editCode = ActionDictionary::ACTION_IMPORT_EDIT;
+        } else {
+            $addCode = null;
+            $editCode = null;
+            $allowed = AccessController::can(0, ActionDictionary::ACTION_IMPORT_EDIT)
+                || AccessController::can(0, ActionDictionary::ACTION_EXPORT_EDIT);
+            if (!$allowed) {
+                $this->addError(new \Bitrix\Main\Error('Доступ запрещен', 'ACCESS_DENIED'));
+                return false;
+            }
+        }
+        if ($addCode !== null) {
+            if (isset($addActions[$name])) {
+                // копирование/создание: право ADD (в copyAction — своя
+                // детальная проверка), для save — ADD или EDIT
+                $allowed = AccessController::can(0, $addCode)
+                    || AccessController::can(0, $editCode);
+            } else {
+                $allowed = AccessController::can(0, $editCode);
+            }
+            if (!$allowed) {
+                $this->addError(new \Bitrix\Main\Error('Доступ запрещен', 'ACCESS_DENIED'));
+                return false;
+            }
+        }
+        return true;
     }
 
     /**
@@ -152,6 +269,96 @@ class Profiles extends \Bitrix\Main\Engine\Controller {
     }
 
     /**
+     * Копирование профиля (список, импорт и экспорт): создается новый
+     * профиль с копией настроек; служебные/летучие ключи состояния
+     * (PROCESS*, CRON_*, состояние финишных фаз, счетчики прогонов,
+     * даты прогонов) в копию не переносятся. Права: на создание
+     * профиля соответствующего типа (import_add / export_add).
+     *
+     * @param int $id ID исходного профиля
+     * @return array|null
+     */
+    public function copyAction(int $id = 0)
+    {
+        $id = (int)$id;
+        if ($id <= 0) {
+            $this->addError(new \Bitrix\Main\Error(
+                Loc::getMessage('AWZ_ALLXLS_API_PROFILES_COPY_NOT_FOUND') ?: 'Профиль не найден', 'NOT_FOUND'
+            ));
+            return null;
+        }
+        $profile = ProfilesTable::getById($id)->fetch();
+        if (!$profile) {
+            $this->addError(new \Bitrix\Main\Error(
+                Loc::getMessage('AWZ_ALLXLS_API_PROFILES_COPY_NOT_FOUND') ?: 'Профиль не найден', 'NOT_FOUND'
+            ));
+            return null;
+        }
+        $isExport = ($profile['TYPE'] ?? 'import') === 'export';
+        // копирование = создание нового профиля того же типа
+        $addCode = $isExport
+            ? ActionDictionary::ACTION_EXPORT_ADD
+            : ActionDictionary::ACTION_IMPORT_ADD;
+        if (!AccessController::can(0, $addCode)) {
+            $this->addError(new \Bitrix\Main\Error(
+                Loc::getMessage('AWZ_ALLXLS_API_PROFILES_COPY_DENIED') ?: 'Недостаточно прав для копирования профиля', 'ACCESS_DENIED'
+            ));
+            return null;
+        }
+
+        $settings = is_array($profile['SETTINGS'] ?? null) ? $profile['SETTINGS'] : [];
+        // служебные/летучие ключи в копию не переносим: состояние прогона,
+        // cron-конфиг, состояние финишных фаз, хеши дедупа
+        foreach (array_keys($settings) as $key) {
+            $k = (string)$key;
+            if (str_starts_with($k, 'PROCESS')) continue;
+            if (str_starts_with($k, 'CRON_')) continue;
+            if (str_starts_with($k, 'HISTORY_')) continue;
+            if (in_array($k, [
+                'HIT_TIME_LIMIT', 'MAX_EXECUTION_TIME', 'LOG_ERRORS',
+                'HASH_TYPE', 'HASH_MEM_CACHE', 'HASH_USED_COLUMNS',
+                'STEP_BY_STEP', 'CRON_MODE',
+                'FINISH_CLEAN_DONE', 'FINISH_CLEAN_LAST_ID', 'FINISH_CLEAN_LAST_RUN',
+                'EXPORT_ROTATION_SECRET',
+            ], true)) {
+                continue;
+            }
+            $cleanSettings[$k] = $settings[$key];
+        }
+        $cleanSettings = $cleanSettings ?? [];
+        // секрет ротации не копируем — у копии будет свой (и свой каталог бэкапов)
+        unset($cleanSettings['EXPORT_ROTATION_SECRET']);
+
+        $data = [
+            'NAME' => trim((string)$profile['NAME']) . ' (копия)',
+            'DESC' => (string)($profile['DESC'] ?? ''),
+            // копия создается выключенной — включается осознанно
+            'ACTIVE' => 'N',
+            'SECTION_ID' => (int)($profile['SECTION_ID'] ?? 0),
+            'TYPE' => $isExport ? 'export' : 'import',
+            'RUN_COUNT' => 0,
+            'DATE_LAST_RUN' => null,
+            'DATE_LAST_END' => null,
+            'DATE_NEXT_RUN' => null,
+            'SETTINGS' => $cleanSettings,
+        ];
+
+        try {
+            $result = ProfilesTable::add($data);
+            if ($result->isSuccess()) {
+                return ['id' => (int)$result->getId()];
+            }
+            foreach ($result->getErrors() as $error) {
+                $this->addError($error);
+            }
+            return null;
+        } catch (\Throwable $e) {
+            $this->addError(new \Bitrix\Main\Error($e->getMessage(), 'EXCEPTION'));
+            return null;
+        }
+    }
+
+    /**
      * Сохранение пути к файлу источника (этап 2)
      *
       * @param int $id ID профиля
@@ -159,7 +366,7 @@ class Profiles extends \Bitrix\Main\Engine\Controller {
       * @param int $max_params максимальное количество колонок (параметров) из файла импорта (0 — без ограничения)
       * @return array|null
       */
-    public function saveFileAction(int $id = 0, string $file_path = '', string $proxy = '', string $csv_delimiter = ',', string $dest_type = 'iblock', int $iblock_id = 0, string $orm_file = '', string $csv_encoding = 'utf8', string $csv_encoding_custom = '', string $xml_paths = '', int $file_cache_lifetime = -1, string $file_ext = '', int $max_params = 0, string $export_filter = '')
+    public function saveFileAction(int $id = 0, string $file_path = '', string $proxy = '', string $csv_delimiter = ',', string $dest_type = 'iblock', int $iblock_id = 0, int $hlblock_id = 0, string $orm_file = '', string $csv_encoding = 'utf8', string $csv_encoding_custom = '', string $xml_paths = '', int $file_cache_lifetime = -1, string $file_ext = '', int $max_params = 0, string $export_filter = '')
     {
         $id = (int)$id;
         if ($this->cronLockedGuard($id)) return null;
@@ -178,9 +385,10 @@ class Profiles extends \Bitrix\Main\Engine\Controller {
             $csvEncodingCustom = '';
         }
 
-        // куда грузим: инфоблок или ORM-сущность
-        $destType = ((string)$dest_type === 'orm') ? 'orm' : 'iblock';
+        // куда грузим: инфоблок, highload-блок или ORM-сущность
+        $destType = in_array((string)$dest_type, ['iblock', 'hlblock', 'orm'], true) ? (string)$dest_type : 'iblock';
         $iblockId = 0;
+        $hlblockId = 0;
         $ormFile = '';
         if ($destType === 'iblock') {
             $iblockId = (int)$iblock_id;
@@ -200,6 +408,30 @@ class Profiles extends \Bitrix\Main\Engine\Controller {
                     ));
                     return null;
                 }
+            }
+        } elseif ($destType === 'hlblock') {
+            $hlblockId = (int)$hlblock_id;
+            if ($hlblockId <= 0) {
+                $this->addError(new \Bitrix\Main\Error(
+                    Loc::getMessage('AWZ_ALLXLS_API_PROFILES_DEST_HLBLOCK_EMPTY') ?: 'Выберите highload-блок',
+                    'DEST_HLBLOCK_EMPTY'
+                ));
+                return null;
+            }
+            if (!\Bitrix\Main\Loader::includeModule('highloadblock')) {
+                $this->addError(new \Bitrix\Main\Error(
+                    Loc::getMessage('AWZ_ALLXLS_API_PROFILES_HLBLOCK_NO_MODULE') ?: 'Модуль highloadblock не установлен',
+                    'DEST_HLBLOCK_NO_MODULE'
+                ));
+                return null;
+            }
+            $hlblock = \Bitrix\Highloadblock\HighloadBlockTable::getById($hlblockId)->fetch();
+            if (!$hlblock) {
+                $this->addError(new \Bitrix\Main\Error(
+                    Loc::getMessage('AWZ_ALLXLS_API_PROFILES_DEST_HLBLOCK_NOT_FOUND') ?: 'Highload-блок не найден',
+                    'DEST_HLBLOCK_NOT_FOUND'
+                ));
+                return null;
             }
         } else {
             $ormFile = trim(str_replace('\\', '/', (string)$orm_file));
@@ -236,8 +468,13 @@ class Profiles extends \Bitrix\Main\Engine\Controller {
             return null;
         }
 
-        // защита от выхода за пределы корня сайта
-        if (strpos($filePath, '..') !== false) {
+        // защита от Path Traversal: путь только относительный от корня
+        // сайта, без выхода за document_root, расширение — формат источника
+        $filePathNorm = trim(str_replace('\\', '/', (string)$filePath));
+        if ($filePathNorm === ''
+            || strpos($filePathNorm, '..') !== false
+            || preg_match('#^[a-zA-Z]:#', $filePathNorm) === 1) {
+            // '..' в пути, абсолютный путь Windows (вне document_root) или пусто
             $this->addError(new \Bitrix\Main\Error(
                 Loc::getMessage('AWZ_ALLXLS_API_PROFILES_FILE_INVALID'),
                 'FILE_INVALID'
@@ -279,6 +516,21 @@ class Profiles extends \Bitrix\Main\Engine\Controller {
                     $this->addError(new \Bitrix\Main\Error(
                         Loc::getMessage('AWZ_ALLXLS_API_PROFILES_FILE_NOT_EXISTS'),
                         'FILE_NOT_EXISTS'
+                    ));
+                    return null;
+                }
+                // файл только внутри document_root (realpath закрывает симлинки
+                // и '..') и только формат источника — чтение .php и прочих
+                // служебных файлов (например /bitrix/.settings.php) запрещено
+                $realDocRoot = realpath(\Bitrix\Main\Application::getDocumentRoot());
+                $realPath = realpath($absPath);
+                $realExt = strtolower(pathinfo((string)$realPath, PATHINFO_EXTENSION));
+                if ($realDocRoot === false || $realPath === false
+                    || strpos($realPath, $realDocRoot.DIRECTORY_SEPARATOR) !== 0
+                    || !in_array($realExt, ['csv', 'xlsx', 'xls', 'xml', 'yml', 'json', 'gz'], true)) {
+                    $this->addError(new \Bitrix\Main\Error(
+                        Loc::getMessage('AWZ_ALLXLS_API_PROFILES_FILE_INVALID'),
+                        'FILE_INVALID'
                     ));
                     return null;
                 }
@@ -360,6 +612,7 @@ class Profiles extends \Bitrix\Main\Engine\Controller {
             }
             $settings['DEST_TYPE'] = $destType;
             $settings['IBLOCK_ID'] = $iblockId;
+            $settings['HLBLOCK_ID'] = $hlblockId;
             $settings['ORM_FILE'] = $ormFile;
 
             $result = ProfilesTable::update($id, [
@@ -380,6 +633,7 @@ class Profiles extends \Bitrix\Main\Engine\Controller {
                     'external' => $isExternal,
                     'dest_type' => $destType,
                     'iblock_id' => $iblockId,
+                    'hlblock_id' => $hlblockId,
                     'orm_file' => $ormFile,
                     'nextStepUrl' => '/bitrix/admin/awz_allxls_profiles_edit.php?id=' . $id . '&step=3&lang='.LANGUAGE_ID
                 ];
@@ -531,12 +785,14 @@ class Profiles extends \Bitrix\Main\Engine\Controller {
                     ));
                     return null;
                 }
-                // дерево категорий: строится всегда для XML/YML (элементы
-                // <category id=".." parentId="..">сканируются по всему файлу,
-                // независимо от XML_PATHS) и записывается в профиль.
-                // При старте импорта дерево пересобирается
+                // дерево категорий: для XML/YML (элементы <category id=".."
+                // parentId=".."> сканируются по всему файлу, независимо от
+                // XML_PATHS) и записывается в профиль. Пересборка — только
+                // при изменении файла (сигнатура путь+mtime+размер в
+                // CAT_TREE.SIG): шаг 3 вызывал buildXmlSheets и
+                // buildCategoryTree — два полных прохода по одному файлу
                 $catPath = 'categories->category';
-                $tree = ProfilesHelper::buildCategoryTree($absPath, $catPath);
+                $tree = ProfilesHelper::buildCategoryTreeCached($absPath, $catPath, $settings);
                 if (!empty($tree['map'])) {
                     $settings['CAT_TREE'] = [
                         'PATH' => $catPath,
@@ -795,11 +1051,13 @@ class Profiles extends \Bitrix\Main\Engine\Controller {
 
             $settings = is_array($profile['SETTINGS'] ?? null) ? $profile['SETTINGS'] : [];
             $iblockId = (($settings['DEST_TYPE'] ?? '') === 'iblock') ? (int)($settings['IBLOCK_ID'] ?? 0) : 0;
+            $hlblockId = (($settings['DEST_TYPE'] ?? '') === 'hlblock') ? (int)($settings['HLBLOCK_ID'] ?? 0) : 0;
 
             return [
                 'id' => $id,
                 'groups' => $groups,
                 'iblock_id' => $iblockId,
+                'hlblock_id' => $hlblockId,
             ];
         } catch (\Throwable $e) {
             $this->addError(new \Bitrix\Main\Error($e->getMessage(), 'EXCEPTION'));
@@ -979,6 +1237,231 @@ class Profiles extends \Bitrix\Main\Engine\Controller {
     }
 
     /**
+     * Список поддерживаемых типов новых UF-полей highload-блока:
+     * код в select шага 3 => [USER_TYPE, нужно ли привязку (ID инфоблока/HL)]
+     *
+     * @return array
+     */
+    protected static function ufTypeMap(): array
+    {
+        return [
+            'S' => ['string', false],
+            'N' => ['integer', false],
+            'D' => ['datetime', false],
+            'B' => ['boolean', false],
+            'L' => ['enum', false],
+            'F' => ['file', false],
+            'E' => ['iblock_element', true],
+            'G' => ['iblock_section', true],
+            'H' => ['hlblock', true],
+        ];
+    }
+
+    /**
+     * Создание нового UF-поля highload-блока (idempotent по коду: если поле
+     * с таким FIELD_NAME уже есть — возвращается существующее, дубликат
+     * не создается). Используется шагом 3 для профилей DEST_TYPE=hlblock.
+     *
+     * Экшен: awz:allxls.api.profiles.createuf
+     *
+     * @param int $hlblockId ID highload-блока
+     * @param string $name название поля
+     * @param string $code символьный код (без UF_; пустой — генерируется транслитерацией)
+     * @param string $type тип: S|N|D|B|L|F|E|G|H
+     * @param string $multiple Y|N множественное
+     * @param string $bind ID инфоблока (E/G) или другого HL-блока (H) для привязки
+     * @return array|null {ID, CODE, FIELD_NAME, NAME, USER_TYPE, EXISTS}
+     */
+    public function createufAction(
+        int $hlblockId = 0, string $name = '', string $code = '',
+        string $type = '', string $multiple = 'N', string $bind = ''
+    ) {
+        $hlblockId = (int)$hlblockId;
+        $name = trim((string)$name);
+        $type = strtoupper(trim((string)$type));
+        $ufTypes = self::ufTypeMap();
+        if (!isset($ufTypes[$type])) {
+            $this->addError(new \Bitrix\Main\Error('Неизвестный тип поля', 'BAD_TYPE'));
+            return null;
+        }
+        if ($hlblockId <= 0 || $name === '') {
+            $this->addError(new \Bitrix\Main\Error('Некорректные параметры поля', 'BAD_PARAMS'));
+            return null;
+        }
+        if (!Loader::includeModule('highloadblock')) {
+            $this->addError(new \Bitrix\Main\Error('Модуль highloadblock не установлен', 'NO_MODULE'));
+            return null;
+        }
+
+        try {
+            $hlblock = \Bitrix\Highloadblock\HighloadBlockTable::getById($hlblockId)->fetch();
+            if (!$hlblock) {
+                $this->addError(new \Bitrix\Main\Error('Highload-блок не найден', 'HL_NOT_FOUND'));
+                return null;
+            }
+
+            // код: как у свойств инфоблока, поле = UF_<КОД>
+            $baseCode = self::normalizePropertyCode($name, (string)$code);
+            if ($baseCode === '') {
+                $this->addError(new \Bitrix\Main\Error('Не удалось сформировать символьный код', 'BAD_CODE'));
+                return null;
+            }
+
+            $fields = $this->findUfFields($hlblockId);
+            $findByCode = function (string $searchCode) use ($fields) {
+                foreach ($fields as $f) {
+                    if (mb_strtolower(trim((string)$f['FIELD_NAME'])) === mb_strtolower('UF_' . $searchCode)) {
+                        return $f;
+                    }
+                }
+                return null;
+            };
+
+            // код уникален в рамках блока: при занятом коде другим полем —
+            // суффикс _2, _3...; совпадение кода+названия — idempotent
+            $code = $baseCode;
+            $suffix = 1;
+            while (true) {
+                $existing = $findByCode($code);
+                if (!$existing) break;
+                if (mb_strtolower(trim((string)($existing['EDIT_FORM_LABEL'] ?? ''))) === mb_strtolower($name)) {
+                    return [
+                        'ID' => (int)$existing['ID'],
+                        'CODE' => $code,
+                        'FIELD_NAME' => (string)$existing['FIELD_NAME'],
+                        'NAME' => (string)$existing['EDIT_FORM_LABEL'],
+                        'USER_TYPE' => (string)($existing['USER_TYPE_ID'] ?? ''),
+                        'EXISTS' => true,
+                    ];
+                }
+                $suffix++;
+                $code = $baseCode . '_' . $suffix;
+            }
+
+            [$userType, $needBind] = $ufTypes[$type];
+            $bindId = (int)$bind;
+            if ($needBind && $bindId <= 0) {
+                // без привязки поля E/G/H бесполезны — значение не резолвится
+                $this->addError(new \Bitrix\Main\Error(
+                    'Для этого типа поля укажите ID инфоблока или highload-блока',
+                    'BIND_EMPTY'
+                ));
+                return null;
+            }
+
+            $ufFields = [
+                'ENTITY_ID' => 'HLBLOCK_' . $hlblockId,
+                'FIELD_NAME' => 'UF_' . $code,
+                // CUserTypeEntity ждет USER_TYPE_ID (строка 'string'/'integer'/...),
+                // а не USER_TYPE — иначе «Не указан пользовательский тип»
+                'USER_TYPE_ID' => $userType,
+                'MULTIPLE' => ($multiple === 'Y') ? 'Y' : 'N',
+                'EDIT_FORM_LABEL' => $name,
+                'LIST_COLUMN_LABEL' => $name,
+                'LIST_FILTER_LABEL' => $name,
+                'ERROR_MESSAGE' => $name,
+                'HELP_MESSAGE' => '',
+                'EDIT_IN_LIST' => 'Y',
+                'MANDATORY' => 'N',
+                'SORT' => 500,
+            ];
+            if ($type === 'E' || $type === 'G') {
+                $ufFields['SETTINGS'] = ['IBLOCK_ID' => $bindId, 'DISPLAY' => 'LIST'];
+            } elseif ($type === 'H') {
+                $ufFields['SETTINGS'] = ['HLBLOCK_ID' => $bindId, 'DISPLAY' => 'LIST'];
+            } elseif ($type === 'D') {
+                $ufFields['SETTINGS'] = ['DEFAULT_VALUE' => '', 'USE_SECOND' => 'N'];
+            }
+
+            $cUserType = new \CUserTypeEntity();
+            $fieldId = $cUserType->Add($ufFields);
+            if (!$fieldId) {
+                global $APPLICATION;
+                $this->addError(new \Bitrix\Main\Error(
+                    trim((string)($APPLICATION->GetException() ? $APPLICATION->GetException()->GetString() : '')) ?: 'Ошибка создания поля',
+                    'CREATE_FAIL'
+                ));
+                return null;
+            }
+
+            return [
+                'ID' => (int)$fieldId,
+                'CODE' => $code,
+                'FIELD_NAME' => 'UF_' . $code,
+                'NAME' => $name,
+                'USER_TYPE' => $userType,
+                'EXISTS' => false,
+            ];
+        } catch (\Throwable $e) {
+            $this->addError(new \Bitrix\Main\Error($e->getMessage(), 'EXCEPTION'));
+            return null;
+        }
+    }
+
+    /**
+     * Список UF-полей highload-блока (для проверки кода и idempotent-создания).
+     *
+     * @param int $hlblockId ID блока
+     * @return array
+     */
+    protected function findUfFields(int $hlblockId): array
+    {
+        $fields = [];
+        $rs = \CUserTypeEntity::GetList(
+            ['SORT' => 'ASC'],
+            ['ENTITY_ID' => 'HLBLOCK_' . $hlblockId]
+        );
+        while ($row = $rs->Fetch()) {
+            $fields[] = $row;
+        }
+        return $fields;
+    }
+
+    /**
+     * Проверка существования UF-поля highload-блока по символьному коду
+     * (без префикса UF_; fallback после создания поля из UI).
+     *
+     * Экшен: awz:allxls.api.profiles.ufcheck
+     *
+     * @param int $hlblockId ID highload-блока
+     * @param string $code символьный код
+     * @return array|null {field: {ID, CODE, FIELD_NAME, NAME, USER_TYPE}|null}
+     */
+    public function ufcheckAction(int $hlblockId = 0, string $code = '')
+    {
+        $hlblockId = (int)$hlblockId;
+        $code = trim((string)$code);
+        if ($hlblockId <= 0 || $code === '') {
+            return ['field' => null];
+        }
+        if (!Loader::includeModule('highloadblock')) {
+            return ['field' => null];
+        }
+        try {
+            $field = null;
+            foreach ($this->findUfFields($hlblockId) as $f) {
+                // регистронезависимое сравнение: поле могло быть создано
+                // в другом регистре
+                if (mb_strtolower(trim((string)$f['FIELD_NAME'])) === mb_strtolower('UF_' . $code)) {
+                    $field = $f;
+                    break;
+                }
+            }
+            return [
+                'field' => $field ? [
+                    'ID' => (int)$field['ID'],
+                    'CODE' => $code,
+                    'FIELD_NAME' => (string)$field['FIELD_NAME'],
+                    'NAME' => (string)($field['EDIT_FORM_LABEL'] ?? ''),
+                    'USER_TYPE' => (string)($field['USER_TYPE_ID'] ?? ''),
+                ] : null,
+            ];
+        } catch (\Throwable $e) {
+            return ['field' => null];
+        }
+    }
+
+    /**
      * Нормализация символьного кода свойства: транслитерация (если код пуст),
      * все буквы заглавные, не начинается с цифры (префикс P),
      * прочерки заменяются на нижнее подчеркивание, допустимы [A-Z0-9_].
@@ -1067,6 +1550,36 @@ class Profiles extends \Bitrix\Main\Engine\Controller {
      *        позволяет разово назначить ближайший запуск, не меняя паузу/расписание
      * @return array|null {id, active, schedule, step_time, next_run}
      */
+    /**
+     * Очистка всех хешей профиля (шаг 4): повторный импорт обработает
+     * все строки заново. Запрещено при активной cron-обработке и
+     * незавершенном импорте.
+     *
+     * @param int $id ID профиля
+     * @return array|null
+     */
+    public function clearHashesAction(int $id = 0)
+    {
+        $id = (int)$id;
+        if ($id <= 0 || !ProfilesTable::getById($id)->fetch()) {
+            $this->addError(new \Bitrix\Main\Error(
+                Loc::getMessage('AWZ_ALLXLS_API_PROFILES_NOT_FOUND'),
+                'NOT_FOUND'
+            ));
+            return null;
+        }
+        if ($this->cronLockedGuard($id)) return null;
+        if ($this->processNotDoneGuard($id)) return null;
+
+        try {
+            ProfilesHashesTable::clearProfileHashes($id);
+            return ['id' => $id, 'cleared' => true];
+        } catch (\Throwable $e) {
+            $this->addError(new \Bitrix\Main\Error($e->getMessage(), 'EXCEPTION'));
+            return null;
+        }
+    }
+
     public function cronSaveAction(int $id = 0, string $active = 'N', string $schedule = '', int $stepTime = 0, int $pause = 0, string $mode = '', string $release = 'N', string $timeFrom = '', string $timeTo = '', string $nextRun = '')
     {
         $id = (int)$id;
@@ -1201,6 +1714,12 @@ class Profiles extends \Bitrix\Main\Engine\Controller {
                 $fields['DATE_NEXT_RUN'] = null;
             }
 
+            // сохранение расписания вручную сбрасывает счетчик падений cron-процесса
+            // и последнюю ошибку — администратор подтвердил настройки, автопродолжение
+            // возобновляется с чистого счета
+            $fields['CRON_FALLS'] = 0;
+            $fields['CRON_LAST_ERR'] = '';
+
             $result = ProfilesTable::update($id, $fields);
             if (!$result->isSuccess()) {
                 foreach ($result->getErrors() as $error) {
@@ -1292,7 +1811,7 @@ class Profiles extends \Bitrix\Main\Engine\Controller {
             'start_time' => $fmt($profile['CRON_START_TIME'] ?? null),
             'next_run' => $fmt($nextRun),
             'last_end' => $fmt($profile['DATE_LAST_END'] ?? null),
-            'last_err' => (string)($profile['CRON_LAST_ERR'] ?? ''),
+            'last_err' => (string)($saved['CRON_LAST_ERR'] ?? $profile['CRON_LAST_ERR'] ?? ''),
             'stats_view' => $statsView,
             'source' => $source,
             'done' => $done,

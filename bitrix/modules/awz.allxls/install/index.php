@@ -292,6 +292,12 @@ class awz_allxls extends CModule
             require_once($agentsFile);
             \Awz\Allxls\Cron\Agents::register();
         }
+        // агент очистки журнала изменений (раз в сутки)
+        $historyFile = $_SERVER['DOCUMENT_ROOT'].'/bitrix/modules/'.$this->MODULE_ID.'/lib/services/history.php';
+        if (file_exists($historyFile)) {
+            require_once($historyFile);
+            \Awz\Allxls\Services\History::registerCleanAgent();
+        }
         return true;
     }
 
@@ -350,6 +356,21 @@ class awz_allxls extends CModule
                 $connection->queryExecute("CREATE INDEX IX_AWZ_ALLXLS_PROFILES_CRON ON ".$table." (".$helper->quote('CRON_ACTIVE').", ".$helper->quote('DATE_NEXT_RUN').")");
             } catch (\Exception $e) {
             }
+        }
+
+        // таблица журнала изменений (ленивая миграция для старых установок)
+        try {
+            $historyFile = $_SERVER['DOCUMENT_ROOT'].'/bitrix/modules/'.$this->MODULE_ID
+                .'/install/db/'.$connection->getType().'/history.sql';
+            if (file_exists($historyFile)) {
+                foreach (preg_split('~;\s*\n~', file_get_contents($historyFile)) as $stmt) {
+                    $stmt = trim($stmt);
+                    if ($stmt !== '') {
+                        $connection->queryExecute($stmt);
+                    }
+                }
+            }
+        } catch (\Exception $e) {
         }
 
         return true;

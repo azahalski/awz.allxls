@@ -182,6 +182,37 @@ class ProfilesHashesTable extends DataManager
     }
 
     /**
+     * Количество хешей строк профиля (актуального SETTINGS_HASH).
+     * Используется перед loadRowHashes: набор в памяти имеет смысл только
+     * для небольших профилей — на больших он исчерпывает memory_limit.
+     *
+     * @param int $profileId ID профиля
+     * @return int
+     */
+    public static function countRowHashes(int $profileId): int
+    {
+        if ($profileId <= 0) {
+            return 0;
+        }
+        $settingsHash = self::getProfileSettingsHash($profileId);
+        if ($settingsHash === '') {
+            return 0;
+        }
+        $res = self::getList([
+            'select' => ['CNT'],
+            'filter' => [
+                '=PROFILE_ID' => $profileId,
+                '=SETTINGS_HASH' => $settingsHash,
+            ],
+            'runtime' => [
+                new \Bitrix\Main\ORM\Fields\ExpressionField('CNT', 'COUNT(*)'),
+            ],
+        ]);
+        $row = $res->fetch();
+        return (int)($row['CNT'] ?? 0);
+    }
+
+    /**
      * Загрузить все хеши строк профиля (актуального SETTINGS_HASH) одним запросом.
      * Используется опцией импорта HASH_MEM_CACHE=Y: набор в памяти вместо
      * запроса на каждую строку.
