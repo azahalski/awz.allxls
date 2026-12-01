@@ -53,6 +53,8 @@
         this.saveBtnNextId = options.saveBtnNextId || 'awz_allxls_profile_export_save_next';
         // CSV: лист может быть только один
         this.singleSheet = !!options.singleSheet;
+        // XML-выгрузка: доступны шаблоны тегов с ### -слотами в имени колонки
+        this.isXml = !!options.isXml;
 
         this.groups = [];   // группы полей для селектов
         this.sheets = [];   // текущее состояние листов
@@ -95,7 +97,8 @@
                 var columns = [];
                 (sheet.COLUMNS || []).forEach(function (col) {
                     if (!col || typeof col !== 'object') return;
-                    if (!col.FIELD) return;
+                    // шаблонная колонка XML может быть без основного поля
+                    if (!col.FIELD && !self.isTemplateColumn(col)) return;
                     columns.push(self.normalizeColumn(col));
                 });
                 result.push({NAME: sheet.NAME || '', COLUMNS: columns});
@@ -119,11 +122,56 @@
         },
 
         /**
+         * Колонка-шаблон XML (имя содержит ### или <): тег с атрибутами,
+         * каждый ### — отдельный слот со своим полем и настройками.
+         */
+        isTemplateColumn: function (col) {
+            if (!this.isXml || !col || typeof col.NAME !== 'string') return false;
+            return col.NAME.indexOf('###') >= 0 || col.NAME.indexOf('<') >= 0;
+        },
+
+        slotCount: function (col) {
+            if (!this.isTemplateColumn(col)) return 0;
+            return (String(col.NAME).match(/###/g) || []).length;
+        },
+
+        /**
+         * Нормализация слота шаблона (поле + свои настройки обработки).
+         */
+        normalizeSlot: function (slot) {
+            slot = slot || {};
+            var rules = [];
+            (slot.RULES || []).forEach(function (rule) {
+                if (!rule || typeof rule !== 'object' || !rule.TYPE) return;
+                rules.push({
+                    TYPE: rule.TYPE,
+                    AGG: rule.AGG || 'AND',
+                    CONDITIONS: Array.isArray(rule.CONDITIONS) ? rule.CONDITIONS : [],
+                    ACTION: rule.ACTION || '',
+                    ACTION_VALUE: rule.ACTION_VALUE || '',
+                    ACTION_VALUE2: rule.ACTION_VALUE2 || ''
+                });
+            });
+            return {
+                FIELD: slot.FIELD || '',
+                TRIM: slot.TRIM === 'Y' ? 'Y' : 'N',
+                CASE: ['lower', 'upper', 'firstupper'].indexOf(slot.CASE) >= 0 ? slot.CASE : '',
+                DELIMETER: typeof slot.DELIMETER === 'string' && slot.DELIMETER !== '' ? slot.DELIMETER : ', ',
+                PATH_DELIMETER: typeof slot.PATH_DELIMETER === 'string' && slot.PATH_DELIMETER !== '' ? slot.PATH_DELIMETER : '|',
+                SECTION_VALUE: ['id', 'code', 'xml_id'].indexOf(slot.SECTION_VALUE) >= 0 ? slot.SECTION_VALUE : '',
+                XML_TEXT_MODE: ['cdata', 'none'].indexOf(slot.XML_TEXT_MODE) >= 0 ? slot.XML_TEXT_MODE : 'escape',
+                PIC_MODE: ['path', 'id', 'name', 'external_id'].indexOf(slot.PIC_MODE) >= 0 ? slot.PIC_MODE : 'path',
+                RULES: rules
+            };
+        },
+
+        /**
          * Нормализация настроек колонки: NAME, FIELD + опции обработки
          * (ACTIVE, TRIM, CASE, DELIMETER, RULES).
          */
         normalizeColumn: function (col) {
             col = col || {};
+            var self = this;
             var rules = [];
             (col.RULES || []).forEach(function (rule) {
                 if (!rule || typeof rule !== 'object') return;
@@ -151,6 +199,12 @@
                 DELIMETER: typeof col.DELIMETER === 'string' && col.DELIMETER !== '' ? col.DELIMETER : ', ',
                 PATH_DELIMETER: typeof col.PATH_DELIMETER === 'string' && col.PATH_DELIMETER !== '' ? col.PATH_DELIMETER : '|',
                 SECTION_VALUE: ['id', 'code', 'xml_id'].indexOf(col.SECTION_VALUE) >= 0 ? col.SECTION_VALUE : '',
+                XML_TAG: typeof col.XML_TAG === 'string' ? col.XML_TAG : '',
+                XML_ATTR_FIELD: typeof col.XML_ATTR_FIELD === 'string' ? col.XML_ATTR_FIELD : '',
+                XML_VALUE_FIELD: typeof col.XML_VALUE_FIELD === 'string' ? col.XML_VALUE_FIELD : '',
+                XML_TEXT_MODE: ['cdata', 'none'].indexOf(col.XML_TEXT_MODE) >= 0 ? col.XML_TEXT_MODE : 'escape',
+                PIC_MODE: ['path', 'id', 'name', 'external_id'].indexOf(col.PIC_MODE) >= 0 ? col.PIC_MODE : 'path',
+                XML_SLOTS: (col.XML_SLOTS || []).map(function (slot) { return self.normalizeSlot(slot); }),
                 RULES: rules
             };
         },
@@ -161,6 +215,8 @@
         columnHasOptions: function (col) {
             return col.TRIM === 'Y' || !!col.CASE || (col.DELIMETER !== ', ')
                 || ((col.PATH_DELIMETER || '|') !== '|') || !!col.SECTION_VALUE
+                || !!(col.XML_TAG) || !!(col.XML_ATTR_FIELD) || !!(col.XML_VALUE_FIELD)
+                || ['cdata', 'none'].indexOf(col.XML_TEXT_MODE) >= 0
                 || !!(col.RULES && col.RULES.length);
         },
 
@@ -218,6 +274,8 @@
 
                 (sheet.COLUMNS || []).forEach(function (col, colIdx) {
                     var hasOpts = self.columnHasOptions(col);
+                    var isTpl = self.isTemplateColumn(col);
+                    var slotN = self.slotCount(col);
                     var inactive = col.ACTIVE === 'N';
                     html += '<tr data-sheet="' + sheetIdx + '" data-col="' + colIdx + '"'
                         + (inactive ? ' style="opacity:.5;"' : '') + '>'
@@ -232,14 +290,32 @@
                         + '<td style="padding:4px 10px;border:1px solid #e0e5ea;">'
                         + '<input type="text" class="awz-export-col-name" data-sheet="' + sheetIdx + '" data-col="' + colIdx
                         + '" value="' + BX.util.htmlspecialchars(col.NAME) + '" style="width:95%;"></td>'
-                        + '<td style="padding:4px 10px;border:1px solid #e0e5ea;">'
-                        + self.renderFieldSelect(sheetIdx, colIdx, col.FIELD) + '</td>'
+                        + '<td style="padding:4px 10px;border:1px solid #e0e5ea;">';
+                    if (isTpl) {
+                        // шаблон с ###: слот = отдельный селект поля + своя шестеренка
+                        for (var slotIdx = 0; slotIdx < slotN; slotIdx++) {
+                            if (slotIdx > 0) html += '<div style="height:4px;"></div>';
+                            html += '<div style="display:flex;gap:4px;align-items:center;">';
+                            html += '<span style="color:#8a94a6;white-space:nowrap;">###' + (slotIdx + 1) + '</span>';
+                            html += self.renderSlotSelect(sheetIdx, colIdx, slotIdx, col);
+                            html += '<button type="button" class="awz-export-icon awz-export-col-gear'
+                                + (self.slotHasOptions(col.XML_SLOTS && col.XML_SLOTS[slotIdx]) ? ' awz-export-icon--active' : '')
+                                + '" data-sheet="' + sheetIdx + '" data-col="' + colIdx + '" data-slot="' + slotIdx + '" title="'
+                                + BX.util.htmlspecialchars(BX.message('AWZ_ALLXLS_EXPORT_COL_SETTINGS'))
+                                + '">' + ICON_GEAR + '</button>';
+                            html += '</div>';
+                        }
+                    } else {
+                        html += self.renderFieldSelect(sheetIdx, colIdx, col.FIELD);
+                    }
+                    html += '</td>'
                         + '<td style="padding:4px 10px;border:1px solid #e0e5ea;text-align:center;">'
-                        + '<button type="button" class="awz-export-icon awz-export-col-gear'
-                        + (hasOpts ? ' awz-export-icon--active' : '')
-                        + '" data-sheet="' + sheetIdx + '" data-col="' + colIdx + '" title="'
-                        + BX.util.htmlspecialchars(BX.message('AWZ_ALLXLS_EXPORT_COL_SETTINGS'))
-                        + '">' + ICON_GEAR + '</button></td>'
+                        + (isTpl ? '' : '<button type="button" class="awz-export-icon awz-export-col-gear'
+                            + (hasOpts ? ' awz-export-icon--active' : '')
+                            + '" data-sheet="' + sheetIdx + '" data-col="' + colIdx + '" title="'
+                            + BX.util.htmlspecialchars(BX.message('AWZ_ALLXLS_EXPORT_COL_SETTINGS'))
+                            + '">' + ICON_GEAR + '</button>')
+                        + '</td>'
                         + '<td style="padding:4px 10px;border:1px solid #e0e5ea;text-align:center;">'
                         + '<button type="button" class="awz-export-icon awz-export-icon--del awz-export-del-col"'
                         + ' data-sheet="' + sheetIdx + '" data-col="' + colIdx + '" title="'
@@ -264,7 +340,18 @@
         },
 
         renderFieldSelect: function (sheetIdx, colIdx, selected) {
-            var html = '<select class="awz-export-col-field" data-sheet="' + sheetIdx + '" data-col="' + colIdx + '" style="width:95%;">';
+            return this.renderSelectHtml('awz-export-col-field', sheetIdx, colIdx, -1, selected);
+        },
+
+        renderSlotSelect: function (sheetIdx, colIdx, slotIdx, col) {
+            var slot = (col.XML_SLOTS || [])[slotIdx] || {};
+            return this.renderSelectHtml('awz-export-col-slot', sheetIdx, colIdx, slotIdx, slot.FIELD || '');
+        },
+
+        renderSelectHtml: function (className, sheetIdx, colIdx, slotIdx, selected) {
+            var html = '<select class="' + className + '" data-sheet="' + sheetIdx + '" data-col="' + colIdx + '"'
+                + (slotIdx >= 0 ? ' data-slot="' + slotIdx + '"' : '')
+                + ' style="width:95%;">';
             html += '<option value="">' + BX.util.htmlspecialchars(BX.message('AWZ_ALLXLS_EXPORT_FIELD_EMPTY')) + '</option>';
             this.groups.forEach(function (group) {
                 html += '<optgroup label="' + BX.util.htmlspecialchars(group.NAME || '') + '">';
@@ -277,6 +364,14 @@
             });
             html += '</select>';
             return html;
+        },
+
+        slotHasOptions: function (slot) {
+            if (!slot) return false;
+            return slot.TRIM === 'Y' || !!slot.CASE || (slot.DELIMETER !== ', ')
+                || ((slot.PATH_DELIMETER || '|') !== '|') || !!slot.SECTION_VALUE
+                || ['cdata', 'none'].indexOf(slot.XML_TEXT_MODE) >= 0
+                || !!(slot.RULES && slot.RULES.length);
         },
 
         bindEvents: function () {
@@ -305,12 +400,25 @@
                 self.sheets.splice(s, 1);
                 self.render();
             });
-            // шестеренка настроек колонки
+            // шестеренка настроек колонки (или слота шаблона, data-slot)
             BX.bindDelegate(container, 'click', {className: 'awz-export-col-gear'}, function (e) {
                 BX.PreventDefault(e);
                 var s = parseInt(this.getAttribute('data-sheet'), 10) || 0;
                 var c = parseInt(this.getAttribute('data-col'), 10) || 0;
-                self.openColumnSettings(s, c);
+                var slotAttr = this.getAttribute('data-slot');
+                var slot = (slotAttr === null || slotAttr === '') ? -1 : (parseInt(slotAttr, 10) || 0);
+                self.openColumnSettings(s, c, slot);
+            });
+            // выбор поля для слота шаблона ###
+            BX.bindDelegate(container, 'change', {className: 'awz-export-col-slot'}, function () {
+                var s = parseInt(this.getAttribute('data-sheet'), 10) || 0;
+                var c = parseInt(this.getAttribute('data-col'), 10) || 0;
+                var slot = parseInt(this.getAttribute('data-slot'), 10) || 0;
+                var col = self.sheets[s].COLUMNS[c];
+                col.XML_SLOTS = col.XML_SLOTS || [];
+                while (col.XML_SLOTS.length <= slot) col.XML_SLOTS.push(self.normalizeSlot({}));
+                col.XML_SLOTS[slot] = self.normalizeSlot(Object.assign({}, col.XML_SLOTS[slot], {FIELD: this.value}));
+                self.render();
             });
             // чекбокс активности колонки
             BX.bindDelegate(container, 'change', {className: 'awz-export-col-active'}, function () {
@@ -406,10 +514,14 @@
          * HTML загружается с контроллера awz:allxls.api.pexport.colsettings,
          * правила рендерятся конструктором BX.TreeConditions (миксин mapdialog).
          */
-        openColumnSettings: function (sheetIdx, colIdx) {
+        openColumnSettings: function (sheetIdx, colIdx, slotIdx) {
             var self = this;
+            slotIdx = (typeof slotIdx === 'number' && slotIdx >= 0) ? slotIdx : -1;
             var col = this.sheets[sheetIdx].COLUMNS[colIdx];
-            var popupId = 'awz-allxls-col-settings-' + this.id + '-' + sheetIdx + '-' + colIdx + '-' + Math.floor(Math.random() * 1e5);
+            // для слота шаблона ### настройки читаются/пишутся в слот
+            var target = slotIdx >= 0 ? ((col.XML_SLOTS || [])[slotIdx] || this.normalizeSlot({})) : col;
+            var popupId = 'awz-allxls-col-settings-' + this.id + '-' + sheetIdx + '-' + colIdx
+                + (slotIdx >= 0 ? '-s' + slotIdx : '') + '-' + Math.floor(Math.random() * 1e5);
 
             var content = document.createElement('div');
             content.innerHTML = '<div style="padding:30px;text-align:center;color:#8a94a6;">Загрузка...</div>';
@@ -428,17 +540,36 @@
                         events: {
                             click: function () {
                                 var settings = self.collectMapSettingsFromDialog(content);
-                                col.TRIM = settings.TRIM === 'Y' ? 'Y' : 'N';
-                                col.CASE = ['lower', 'upper', 'firstupper'].indexOf(settings.CASE) >= 0 ? settings.CASE : '';
-                                col.DELIMETER = settings.DELIMETER && settings.DELIMETER !== '' ? settings.DELIMETER : ', ';
+                                target.TRIM = settings.TRIM === 'Y' ? 'Y' : 'N';
+                                target.CASE = ['lower', 'upper', 'firstupper'].indexOf(settings.CASE) >= 0 ? settings.CASE : '';
+                                target.DELIMETER = settings.DELIMETER && settings.DELIMETER !== '' ? settings.DELIMETER : ', ';
                                 // опции полей разделов: диалог отдает их только
                                 // для полей разделов (IBLOCK_SECTION* / CATEGORY_PATH),
                                 // для остальных полей текущие значения сохраняются
                                 if (typeof settings.PATH_DELIMETER !== 'undefined' || typeof settings.SECTION_VALUE !== 'undefined') {
-                                    col.PATH_DELIMETER = settings.PATH_DELIMETER && settings.PATH_DELIMETER !== '' ? settings.PATH_DELIMETER : '|';
-                                    col.SECTION_VALUE = ['id', 'code', 'xml_id'].indexOf(settings.SECTION_VALUE) >= 0 ? settings.SECTION_VALUE : '';
+                                    target.PATH_DELIMETER = settings.PATH_DELIMETER && settings.PATH_DELIMETER !== '' ? settings.PATH_DELIMETER : '|';
+                                    target.SECTION_VALUE = ['id', 'code', 'xml_id'].indexOf(settings.SECTION_VALUE) >= 0 ? settings.SECTION_VALUE : '';
                                 }
-                                col.RULES = settings.RULES || [];
+                                // XML-опции (в слоте шаблона — только формат текста)
+                                if (typeof settings.XML_TEXT_MODE !== 'undefined') {
+                                    target.XML_TEXT_MODE = ['cdata', 'none'].indexOf(settings.XML_TEXT_MODE) >= 0
+                                        ? settings.XML_TEXT_MODE : 'escape';
+                                }
+                                if (slotIdx < 0 && typeof settings.XML_TAG !== 'undefined') {
+                                    target.XML_TAG = settings.XML_TAG || '';
+                                    target.XML_ATTR_FIELD = settings.XML_ATTR_FIELD || '';
+                                    target.XML_VALUE_FIELD = settings.XML_VALUE_FIELD || '';
+                                }
+                                if (typeof settings.PIC_MODE !== 'undefined') {
+                                    target.PIC_MODE = ['path', 'id', 'name', 'external_id'].indexOf(settings.PIC_MODE) >= 0
+                                        ? settings.PIC_MODE : 'path';
+                                }
+                                target.RULES = settings.RULES || [];
+                                if (slotIdx >= 0) {
+                                    col.XML_SLOTS = col.XML_SLOTS || [];
+                                    while (col.XML_SLOTS.length <= slotIdx) col.XML_SLOTS.push(self.normalizeSlot({}));
+                                    col.XML_SLOTS[slotIdx] = self.normalizeSlot(target);
+                                }
                                 popup.close();
                                 self.render();
                             }
@@ -462,17 +593,23 @@
                     id: this.id,
                     sheet: sheetIdx,
                     col: colIdx,
-                    // текущее состояние колонки (новая колонка еще не сохранена
-                    // в EXPORT_SHEETS — сервер возьмет ее отсюда)
+                    slot: slotIdx,
+                    // текущее состояние колонки/слота (новая колонка еще не
+                    // сохранена в EXPORT_SHEETS — сервер возьмет ее отсюда)
                     columnCfg: {
                         NAME: col.NAME || '',
-                        FIELD: col.FIELD || '',
-                        TRIM: col.TRIM || 'N',
-                        CASE: col.CASE || '',
-                        DELIMETER: col.DELIMETER || ', ',
-                        PATH_DELIMETER: col.PATH_DELIMETER || '|',
-                        SECTION_VALUE: col.SECTION_VALUE || '',
-                        RULES: col.RULES || []
+                        FIELD: target.FIELD || '',
+                        TRIM: target.TRIM || 'N',
+                        CASE: target.CASE || '',
+                        DELIMETER: target.DELIMETER || ', ',
+                        PATH_DELIMETER: target.PATH_DELIMETER || '|',
+                        SECTION_VALUE: target.SECTION_VALUE || '',
+                        XML_TAG: slotIdx >= 0 ? '' : (target.XML_TAG || ''),
+                        XML_ATTR_FIELD: slotIdx >= 0 ? '' : (target.XML_ATTR_FIELD || ''),
+                        XML_VALUE_FIELD: slotIdx >= 0 ? '' : (target.XML_VALUE_FIELD || ''),
+                        XML_TEXT_MODE: target.XML_TEXT_MODE || 'escape',
+                        PIC_MODE: target.PIC_MODE || 'path',
+                        RULES: target.RULES || []
                     }
                 }
             }).then(function (response) {
@@ -503,7 +640,9 @@
             this.sheets.forEach(function (sheet) {
                 var columns = [];
                 (sheet.COLUMNS || []).forEach(function (col) {
-                    if (col.FIELD) columns.push(self.normalizeColumn(col));
+                    // шаблонная колонка XML может быть без основного поля
+                    if (!col.FIELD && !self.isTemplateColumn(col)) return;
+                    columns.push(self.normalizeColumn(col));
                 });
                 if (columns.length) {
                     sheets.push({NAME: sheet.NAME || '', COLUMNS: columns});

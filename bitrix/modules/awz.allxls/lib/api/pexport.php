@@ -40,6 +40,43 @@ class Pexport extends \Bitrix\Main\Engine\Controller {
     protected array $processStats = [];
     /** @var array список ошибок */
     protected array $processErrors = [];
+    /** @var array тайминги хита экспорта (сек накопительно): fetch/rows/write */
+    protected array $hitTimings = [];
+    /** @var int строк обработано за хит (для таймингов) */
+    protected int $hitRows = 0;
+    /** @var float время старта хита (для unaccounted) */
+    protected float $hitStartedAt = 0;
+
+    /**
+     * Накопление тайминга этапа хита (ключ → сек).
+     */
+    protected function addTiming(string $key, float $startedAt): void
+    {
+        $this->hitTimings[$key] = ($this->hitTimings[$key] ?? 0) + (microtime(true) - $startedAt);
+    }
+
+    /**
+     * Лог таймингов хита (диагностика скорости выгрузки).
+     */
+    protected function logHitTiming(int $id, string $suffix = ''): void
+    {
+        $timingsMs = [];
+        foreach ($this->hitTimings as $key => $sec) {
+            $timingsMs[$key] = round($sec * 1000, 1);
+        }
+        $totalMs = 0;
+        if ($this->hitStartedAt > 0) {
+            $totalMs = round((microtime(true) - $this->hitStartedAt) * 1000, 1);
+        }
+        $unaccountedMs = round(max(0, $totalMs - array_sum($this->hitTimings) * 1000), 1);
+        \Awz\Allxls\Logger::debug('pexport.export: hit timing'.$suffix, [
+            'profile_id' => $id,
+            'rows' => $this->hitRows,
+            'total_ms' => $totalMs,
+            'timings_ms' => $timingsMs,
+            'unaccounted_ms' => $unaccountedMs,
+        ]);
+    }
 
     public function __construct(\Bitrix\Main\Request $request = null)
     {
@@ -464,8 +501,8 @@ class Pexport extends \Bitrix\Main\Engine\Controller {
             $sheets = array_slice($sheets, 0, 1);
         }
 
-        // JSON-шаблон корня выгрузки (макросы #<ИМЯ ЛИСТА>#) — только для формата json
-        if (strtolower(pathinfo($filePath, PATHINFO_EXTENSION)) === 'json') {
+        // JSON/XML-шаблон корня выгрузки (макросы #<ИМЯ ЛИСТА>#) — для форматов json и xml
+        if (in_array(strtolower(pathinfo($filePath, PATHINFO_EXTENSION)), ['json', 'xml'], true)) {
             $settings['EXPORT_JSON_TEMPLATE'] = trim($json_template);
         } else {
             $settings['EXPORT_JSON_TEMPLATE'] = '';
@@ -479,10 +516,16 @@ class Pexport extends \Bitrix\Main\Engine\Controller {
             if ($name === '') $name = 'SHEET'.($sheetNum + 1);
 
             $columns = [];
+            $isXmlExport = strtolower(pathinfo($filePath, PATHINFO_EXTENSION)) === 'xml';
             foreach ((array)($sheet['COLUMNS'] ?? []) as $col) {
                 if (!is_array($col)) continue;
+                $colName = trim((string)($col['NAME'] ?? ''));
+                // шаблонная колонка XML: тег с атрибутами в имени колонки,
+                // каждый ### — слот со своим полем и настройками
+                $isTplCol = $isXmlExport
+                    && (strpos($colName, '###') !== false || strpos($colName, '<') !== false);
                 $field = trim((string)($col['FIELD'] ?? ''));
-                if ($field === '') continue;
+                if ($field === '' && !$isTplCol) continue;
 
                 // опции обработки значения (шестеренка в настройке колонок)
                 $case = (string)($col['CASE'] ?? '');
@@ -500,8 +543,50 @@ class Pexport extends \Bitrix\Main\Engine\Controller {
                 $sectionValue = (string)($col['SECTION_VALUE'] ?? '');
                 if (!in_array($sectionValue, ['', 'id', 'code', 'xml_id'], true)) $sectionValue = '';
 
+                // XML-опции колонки (выгрузка .xml): тег/шаблон, поля
+                // значения атрибута и тега, формат текста (escape|cdata)
+                $xmlTag = trim((string)($col['XML_TAG'] ?? ''));
+                $xmlAttrField = trim((string)($col['XML_ATTR_FIELD'] ?? ''));
+                $xmlValueField = trim((string)($col['XML_VALUE_FIELD'] ?? ''));
+                $xmlTextMode = (string)($col['XML_TEXT_MODE'] ?? 'escape');
+                if (!in_array($xmlTextMode, ['escape', 'cdata', 'none'], true)) $xmlTextMode = 'escape';
+
+                // формат вывода изображений/файлов колонки (PIC_MODE)
+                $picMode = (string)($col['PIC_MODE'] ?? 'path');
+                if (!in_array($picMode, ['path', 'id', 'name', 'external_id'], true)) $picMode = 'path';
+
+                // слоты шаблонной колонки (### в имени): поле + свои настройки
+                $xmlSlots = [];
+                if ($isTplCol) {
+                    foreach ((array)($col['XML_SLOTS'] ?? []) as $slot) {
+                        if (!is_array($slot)) continue;
+                        $slotField = trim((string)($slot['FIELD'] ?? ''));
+                        if ($slotField === '') continue;
+                        $slotCase = (string)($slot['CASE'] ?? '');
+                        if (!in_array($slotCase, ['lower', 'upper', 'firstupper'], true)) $slotCase = '';
+                        $slotPathDlmtr = (string)($slot['PATH_DELIMETER'] ?? '|');
+                        if ($slotPathDlmtr === '') $slotPathDlmtr = '|';
+                        $slotSectionValue = (string)($slot['SECTION_VALUE'] ?? '');
+                        if (!in_array($slotSectionValue, ['', 'id', 'code', 'xml_id'], true)) $slotSectionValue = '';
+                        $slotPicMode = (string)($slot['PIC_MODE'] ?? 'path');
+                        if (!in_array($slotPicMode, ['path', 'id', 'name', 'external_id'], true)) $slotPicMode = 'path';
+                        $xmlSlots[] = [
+                            'FIELD' => $slotField,
+                            'TRIM' => (($slot['TRIM'] ?? '') === 'Y') ? 'Y' : 'N',
+                            'CASE' => $slotCase,
+                            'DELIMETER' => (string)($slot['DELIMETER'] ?? ', '),
+                            'PATH_DELIMETER' => $slotPathDlmtr,
+                            'SECTION_VALUE' => $slotSectionValue,
+                            'XML_TEXT_MODE' => in_array((string)($slot['XML_TEXT_MODE'] ?? 'escape'), ['escape', 'cdata', 'none'], true)
+                                ? (string)($slot['XML_TEXT_MODE'] ?? 'escape') : 'escape',
+                            'PIC_MODE' => $slotPicMode,
+                            'RULES' => self::normalizeExportRules((array)($slot['RULES'] ?? [])),
+                        ];
+                    }
+                }
+
                 $columns[] = [
-                    'NAME' => trim((string)($col['NAME'] ?? '')),
+                    'NAME' => $colName,
                     'FIELD' => $field,
                     'ACTIVE' => (($col['ACTIVE'] ?? 'Y') === 'N') ? 'N' : 'Y',
                     'TRIM' => (($col['TRIM'] ?? '') === 'Y') ? 'Y' : 'N',
@@ -509,6 +594,12 @@ class Pexport extends \Bitrix\Main\Engine\Controller {
                     'DELIMETER' => (string)($col['DELIMETER'] ?? ', '),
                     'PATH_DELIMETER' => $pathDelimeter,
                     'SECTION_VALUE' => $sectionValue,
+                    'XML_TAG' => $xmlTag,
+                    'XML_ATTR_FIELD' => $xmlAttrField,
+                    'XML_VALUE_FIELD' => $xmlValueField,
+                    'XML_TEXT_MODE' => $xmlTextMode,
+                    'PIC_MODE' => $picMode,
+                    'XML_SLOTS' => $xmlSlots,
                     'RULES' => $rules,
                 ];
             }
@@ -556,7 +647,7 @@ class Pexport extends \Bitrix\Main\Engine\Controller {
      *                      новая колонка еще не записана в EXPORT_SHEETS)
      * @return array|null
      */
-    public function colsettingsAction(int $id = 0, int $sheet = 0, int $col = 0, array $columnCfg = [])
+    public function colsettingsAction(int $id = 0, int $sheet = 0, int $col = 0, array $columnCfg = [], int $slot = -1)
     {
         $id = (int)$id;
         $profile = $this->getProfile($id);
@@ -567,9 +658,19 @@ class Pexport extends \Bitrix\Main\Engine\Controller {
         $sheetCfg = $sheets[$sheet] ?? null;
         $column = is_array($sheetCfg) ? ((array)($sheetCfg['COLUMNS'] ?? [])[$col] ?? null) : null;
         // колонки еще нет в сохраненных настройках (добавлена на шаге 3 и не
-        // сохранена) — используем текущее состояние с клиента
-        if (!$column && trim((string)($columnCfg['FIELD'] ?? '')) !== '') {
-            $column = $columnCfg;
+        // сохранена) — используем текущее состояние с клиента; состояние с
+        // клиента приоритетно всегда (диалог открыт из несохраненной формы —
+        // правки до нажатия «Сохранить» на шаге не должны теряться)
+        $clientCfg = (is_array($columnCfg)
+            && (trim((string)($columnCfg['FIELD'] ?? '')) !== '' || self::isXmlTemplateColumn($columnCfg)))
+            ? $columnCfg : null;
+        $slotMode = ($slot >= 0);
+        if ($slotMode) {
+            // слот шаблонной колонки (### в имени): настройки читаются из слота
+            $slotCfg = is_array($column) ? ((array)($column['XML_SLOTS'] ?? [])[$slot] ?? null) : null;
+            $column = $clientCfg ?: ($slotCfg ?: $column);
+        } else {
+            $column = $clientCfg ?: $column;
         }
         if (!$column) {
             $this->addError(new \Bitrix\Main\Error('Колонка не найдена', 'COL_NOT_FOUND'));
@@ -588,6 +689,23 @@ class Pexport extends \Bitrix\Main\Engine\Controller {
         $sectionValue = (string)($column['SECTION_VALUE'] ?? '');
         if (!in_array($sectionValue, ['', 'id', 'code', 'xml_id'], true)) $sectionValue = '';
         $field = (string)($column['FIELD'] ?? '');
+
+        // XML-опции колонки (только для выгрузки .xml)
+        $isXmlExport = $this->exportFileExt(is_array($settings) ? $settings : []) === 'xml';
+        $xmlTextMode = (string)($column['XML_TEXT_MODE'] ?? 'escape');
+        if (!in_array($xmlTextMode, ['escape', 'cdata', 'none'], true)) $xmlTextMode = 'escape';
+
+        // опция формата изображений — только для файловых полей
+        $isFileField = false;
+        try {
+            $service = $this->resolveService(is_array($settings) ? $settings : []);
+            $fileFields = $service->getFileFields((string)$this->getEntityId(is_array($settings) ? $settings : []));
+            $isFileField = in_array($field, $fileFields, true);
+        } catch (\Throwable $e) {
+            $isFileField = false;
+        }
+        $picMode = (string)($column['PIC_MODE'] ?? 'path');
+        if (!in_array($picMode, ['path', 'id', 'name', 'external_id'], true)) $picMode = 'path';
 
         // многозначность поля: разделитель множ. значения показывается
         // только для полей, где значений может быть несколько
@@ -656,6 +774,31 @@ class Pexport extends \Bitrix\Main\Engine\Controller {
                 <input type="text" name="PATH_DELIMETER" value="<?=htmlspecialcharsbx($pathDlmtr)?>">
             </div>
             <?}?>
+
+            <?if ($isFileField) {?>
+            <div class="awz-allxls-mapdlg__row">
+                <label class="awz-allxls-mapdlg__label">Формат изображения:</label>
+                <select name="PIC_MODE">
+                    <option value="path"<?=$picMode === 'path' ? ' selected' : ''?>>Путь к изображению</option>
+                    <option value="id"<?=$picMode === 'id' ? ' selected' : ''?>>ID файла</option>
+                    <option value="name"<?=$picMode === 'name' ? ' selected' : ''?>>Имя файла</option>
+                    <option value="external_id"<?=$picMode === 'external_id' ? ' selected' : ''?>>Внешний код файла</option>
+                </select>
+            </div>
+            <?}?>
+
+            <div class="awz-allxls-mapdlg__section">XML</div>
+            <?if ($slotMode) {?>
+            <div style="color:#8a94a6;font-size:11px;padding:2px 0 6px;">Слот <b>###<?=($slot + 1)?></b> шаблона в имени колонки — значение подставляется на место этого ###</div>
+            <?}?>
+            <div class="awz-allxls-mapdlg__row">
+                <label class="awz-allxls-mapdlg__label">Текст тега:</label>
+                <select name="XML_TEXT_MODE">
+                    <option value="escape"<?=$xmlTextMode === 'escape' ? ' selected' : ''?>>Экранирование спецсимволов</option>
+                    <option value="cdata"<?=$xmlTextMode === 'cdata' ? ' selected' : ''?>>CDATA</option>
+                    <option value="none"<?=$xmlTextMode === 'none' ? ' selected' : ''?>>Без преобразования</option>
+                </select>
+            </div>
 
             <div class="awz-allxls-mapdlg__section">Правила обработки</div>
 
@@ -764,7 +907,7 @@ class Pexport extends \Bitrix\Main\Engine\Controller {
             'group' => false,
             'label' => 'Условие',
             'defaultText' => 'Условие',
-            'showIn' => ['ruleTransform', 'ruleSkip', 'condGroup'],
+            'showIn' => ['ruleTransform', 'ruleSkip', 'ruleSkipCol', 'condGroup'],
             'control' => [
                 'Если ',
                 [
@@ -802,7 +945,7 @@ class Pexport extends \Bitrix\Main\Engine\Controller {
             'group' => true,
             'label' => 'Группа условий',
             'defaultText' => 'Группа условий',
-            'showIn' => ['ruleTransform', 'ruleSkip', 'condGroup'],
+            'showIn' => ['ruleTransform', 'ruleSkip', 'ruleSkipCol', 'condGroup'],
             'visual' => $groupVisual,
             'control' => [
                 [
@@ -879,6 +1022,33 @@ class Pexport extends \Bitrix\Main\Engine\Controller {
             'visual' => $groupVisual,
             'control' => [
                 'Пропустить строку, если ',
+                [
+                    'id' => 'fLevel',
+                    'name' => 'aggregator',
+                    'type' => 'select',
+                    'values' => ['AND' => 'все условия', 'OR' => 'любое из условий'],
+                    'defaultValue' => 'AND',
+                ],
+                [
+                    'id' => 'notLevel',
+                    'name' => 'not',
+                    'type' => 'select',
+                    'values' => ['N' => 'выполнено(ы)', 'Y' => 'не выполнено(ы)'],
+                    'defaultValue' => 'N',
+                ],
+            ],
+        ];
+
+        // правило: пропустить колонку (не выводить значение/тег в текущей строке)
+        $rules[] = [
+            'controlId' => 'ruleSkipCol',
+            'group' => true,
+            'label' => 'Пропустить колонку',
+            'defaultText' => 'Пропустить колонку',
+            'showIn' => ['CondGroup'],
+            'visual' => $groupVisual,
+            'control' => [
+                'Пропустить колонку, если ',
                 [
                     'id' => 'fLevel',
                     'name' => 'aggregator',
@@ -1046,6 +1216,11 @@ class Pexport extends \Bitrix\Main\Engine\Controller {
         $stepByStep = ($stepByStep === 'Y');
         $requestDelay = max(0, $requestDelay);
 
+        // тайминги хита: диагностика скорости выгрузки
+        $this->hitTimings = [];
+        $this->hitRows = 0;
+        $this->hitStartedAt = microtime(true);
+
         // профиль, выполняемый cron-процессом, может обрабатываться только самим cron
         if (!$this->cronRunGuard($id, $fromCron === 'Y')) return null;
 
@@ -1144,7 +1319,7 @@ class Pexport extends \Bitrix\Main\Engine\Controller {
         if ($fileExt === '') {
             $fileExt = strtolower(pathinfo((string)($settings['FILE_PATH'] ?? ''), PATHINFO_EXTENSION));
         }
-        if (!in_array($fileExt, ['csv', 'xlsx', 'json'], true)) $fileExt = 'xlsx';
+        if (!in_array($fileExt, ['csv', 'xlsx', 'json', 'xml'], true)) $fileExt = 'xlsx';
         $finalPath = (string)($settings['FILE_PATH'] ?? '');
         // путь выгрузки — только каталог /upload/awz.allxls/ и расширение
         // из allowlist (защита от перезаписи произвольных файлов);
@@ -1152,7 +1327,7 @@ class Pexport extends \Bitrix\Main\Engine\Controller {
         if ($finalPath === ''
             || strpos($finalPath, '..') !== false
             || strpos($finalPath, '/upload/awz.allxls/') !== 0
-            || !in_array(strtolower(pathinfo($finalPath, PATHINFO_EXTENSION)), ['csv', 'xlsx', 'json'], true)) {
+            || !in_array(strtolower(pathinfo($finalPath, PATHINFO_EXTENSION)), ['csv', 'xlsx', 'json', 'xml'], true)) {
             $finalPath = $relDir.'profile_'.$id.'.'.$fileExt;
         }
         $tmpDir = '/upload/tmp/awz.allxls/export/';
@@ -1163,6 +1338,7 @@ class Pexport extends \Bitrix\Main\Engine\Controller {
         $absPath = \Bitrix\Main\Application::getDocumentRoot().$relPath;
         $isCsv = $fileExt === 'csv';
         $isJson = $fileExt === 'json';
+        $isXml = $fileExt === 'xml';
         if ($isCsv) {
             // CSV — только один лист
             $sheets = array_slice($sheets, 0, 1);
@@ -1212,9 +1388,10 @@ class Pexport extends \Bitrix\Main\Engine\Controller {
             // #<ИМЯ ЛИСТА># (без шаблона — массив объектов первого листа)
             $jsonHandle = null;
             $csvHandle = null;
+            $xmlHandle = null;
             $jsonPartPath = '';
-            $jsonTemplateRaw = $isJson ? trim((string)($settings['EXPORT_JSON_TEMPLATE'] ?? '')) : '';
-            $jsonTemplateMode = $isJson && $jsonTemplateRaw !== '';
+            $jsonTemplateRaw = ($isJson || $isXml) ? trim((string)($settings['EXPORT_JSON_TEMPLATE'] ?? '')) : '';
+            $jsonTemplateMode = ($isJson || $isXml) && $jsonTemplateRaw !== '';
             // кеш ключей объектов JSON (по колонкам текущего листа)
             $this->jsonKeys = [];
             $this->jsonKeysUsed = [];
@@ -1229,11 +1406,11 @@ class Pexport extends \Bitrix\Main\Engine\Controller {
                 // сброс: удаляем part-файлы листов
                 foreach (array_keys($jsonSheetKeys) as $partIdx) {
                     @unlink(\Bitrix\Main\Application::getDocumentRoot()
-                        .$tmpDir.'profile_'.$id.'_s'.$partIdx.'.json');
+                        .$tmpDir.'profile_'.$id.'_s'.$partIdx.'.'.$tmpExt);
                 }
             }
 
-            if (!$isJson && !$isCsv) {
+            if (!$isJson && !$isCsv && !$isXml) {
                 // xlsx: открываем книгу: существующую или новую (листы по конфигу)
                 // пустой/обрывочный файл (0 байт) от падшего хита — не загружаем:
                 // пересоздаем с нуля, иначе каждый следующий хит падает на load()
@@ -1284,7 +1461,7 @@ class Pexport extends \Bitrix\Main\Engine\Controller {
                     break;
                 }
                 $sheetCfg = $sheets[$sheetIdx];
-                $ws = ($isJson || $isCsv) ? null : $spreadsheet->getSheet($sheetIdx);
+                $ws = ($isJson || $isCsv || $isXml) ? null : $spreadsheet->getSheet($sheetIdx);
 
                 if ($isCsv) {
                     // CSV — потоковая дозапись (fputcsv) без пересборки книги:
@@ -1353,13 +1530,74 @@ class Pexport extends \Bitrix\Main\Engine\Controller {
                         'profile_id' => $id, 'path' => $relPath,
                         'size' => (int)@filesize($csvPartPath),
                     ]);
+                } elseif ($isXml) {
+                    // ключи тегов XML пересчитываются на каждый лист (как в JSON)
+                    $this->jsonKeys = [];
+                    $this->jsonKeysUsed = [];
+                    // тег элемента строки = имя листа; санитизация:
+                    // `[^A-Za-z0-9_\-.]` → `_`, пустое/с цифры/префикс xml → 'item'
+                    $itemTag = trim((string)($sheetCfg['NAME'] ?? ''));
+                    $itemTag = preg_replace('/[^A-Za-z0-9_\-.]/', '_', $itemTag);
+                    if ($itemTag === '' || preg_match('/^[0-9.]/', $itemTag) || preg_match('/^xml/i', $itemTag)) {
+                        $itemTag = 'item';
+                    }
+                    $xmlItemTag = $itemTag;
+                    // открытие/продолжение файла поточной записи (XML):
+                    // без шаблона — корень <items>, каждая строка —
+                    // самодостаточный <тег листа>...</тег листа>\n;
+                    // с шаблоном — строки идут в part-файл листа (сборка на done)
+                    $xmlPartPath = $jsonTemplateMode
+                        ? (\Bitrix\Main\Application::getDocumentRoot().$tmpDir.'profile_'.$id.'_s'.$sheetIdx.'.'.$tmpExt)
+                        : $absPath;
+                    $xmlHandle = @fopen($xmlPartPath, 'c+');
+                    if (!$xmlHandle) {
+                        throw new \Bitrix\Main\IO\IoException('Не удалось открыть файл выгрузки XML: '.$xmlPartPath);
+                    }
+                    @flock($xmlHandle, LOCK_EX);
+                    $size = filesize($xmlPartPath);
+                    if ($size === false || $size < 2) {
+                        // новый файл: пролог + открывающий тег корня (без шаблона)
+                        ftruncate($xmlHandle, 0);
+                        fseek($xmlHandle, 0);
+                        if (!$jsonTemplateMode) {
+                            fwrite($xmlHandle, '<?xml version="1.0" encoding="UTF-8"?>'."\n<items>\n");
+                        }
+                    } else {
+                        // существующий файл: курсор записи — в конец;
+                        // ремонт хвоста после обрыва хита (незавершенная строка
+                        // без \n) — откат к последнему переводу строки
+                        fseek($xmlHandle, 0, SEEK_END);
+                        $size = (int)fstat($xmlHandle)['size'];
+                        $scan = min(65536, $size - 1);
+                        if ($scan > 0) {
+                            fseek($xmlHandle, $size - $scan);
+                            $tail = fread($xmlHandle, $scan);
+                            $nl = strrpos($tail, "\n");
+                            if ($nl === false) {
+                                // целостный хвост не найден — начинаем заново
+                                ftruncate($xmlHandle, 0);
+                                fseek($xmlHandle, 0);
+                                if (!$jsonTemplateMode) {
+                                    fwrite($xmlHandle, '<?xml version="1.0" encoding="UTF-8"?>'."\n<items>\n");
+                                }
+                            } else {
+                                $keep = $size - $scan + $nl + 1;
+                                if ($keep < $size) {
+                                    ftruncate($xmlHandle, $keep);
+                                }
+                                fseek($xmlHandle, 0, SEEK_END);
+                            }
+                        } else {
+                            fseek($xmlHandle, 0, SEEK_END);
+                        }
+                    }
                 } elseif ($isJson) {
                     // ключи объектов JSON пересчитываются на каждый лист
                     $this->jsonKeys = [];
                     $this->jsonKeysUsed = [];
                     // открытие/продолжение файла поточной записи (JSON)
                     $jsonPartPath = $jsonTemplateMode
-                        ? (\Bitrix\Main\Application::getDocumentRoot().$tmpDir.'profile_'.$id.'_s'.$sheetIdx.'.json')
+                        ? (\Bitrix\Main\Application::getDocumentRoot().$tmpDir.'profile_'.$id.'_s'.$sheetIdx.'.'.$tmpExt)
                         : $absPath;
                     $jsonHandle = @fopen($jsonPartPath, 'c+');
                     if (!$jsonHandle) {
@@ -1406,18 +1644,36 @@ class Pexport extends \Bitrix\Main\Engine\Controller {
                     $activeColumns[] = $column;
                 }
 
-                // выборка порции записей источника (по возрастанию ID, после LAST_ID)
+                // выборка порции записей источника (по возрастанию ID, после LAST_ID);
+                // свойства из select убраны (LEFT JOIN b_iblock_element_property
+                // на каждое свойство замедлял выборку в разы) — значения свойств
+                // сервис досчитывает одним запросом по ID элементов порции
                 $select = ['ID'];
                 foreach ($activeColumns as $column) {
                     $field = (string)($column['FIELD'] ?? '');
+                    // поле связанного элемента PROPERTY_X.FIELD → базовое PROPERTY_X
+                    if (preg_match('/^(PROPERTY_[^.]+)\./', $field, $m)) $field = $m[1];
                     if ($field === '' || in_array($field, $select, true)) continue;
+                    // свойства не попадают в SQL-выборку
+                    if (strpos($field, 'PROPERTY_') === 0) continue;
                     $select[] = $field;
+                }
+
+                // поля-изображения (сырое значение — ID файла): формат вывода
+                // задается опцией колонки PIC_MODE (путь | ID | имя | внешний код)
+                $fileFields = $service->getFileFields($entityId);
+                $picModes = [];
+                foreach ($activeColumns as $column) {
+                    $field = (string)($column['FIELD'] ?? '');
+                    if ($field === '') continue;
+                    $picModes[$field] = (string)($column['PIC_MODE'] ?? 'path');
                 }
 
                 \Awz\Allxls\Logger::debug('pexport.export: batch fetch', [
                     'profile_id' => $id, 'sheet' => $sheetIdx, 'lastId' => $lastId,
                     'batchSize' => $batchSize, 'select' => $select,
                 ]);
+                $tFetch = microtime(true);
                 $rows = $service->getElements(
                     (string)$entityId,
                     $lastId,
@@ -1425,6 +1681,7 @@ class Pexport extends \Bitrix\Main\Engine\Controller {
                     $select,
                     $exportFilter
                 );
+                $this->addTiming('fetch', $tFetch);
                 \Awz\Allxls\Logger::debug('pexport.export: batch fetched', [
                     'profile_id' => $id, 'rows' => count($rows),
                 ]);
@@ -1434,6 +1691,12 @@ class Pexport extends \Bitrix\Main\Engine\Controller {
                     if ($isJson && is_resource($jsonHandle)) {
                         $this->jsonFinalizePart($jsonHandle);
                         $jsonHandle = null;
+                    }
+                    if ($isXml && is_resource($xmlHandle)) {
+                        fflush($xmlHandle);
+                        @flock($xmlHandle, LOCK_UN);
+                        fclose($xmlHandle);
+                        $xmlHandle = null;
                     }
                     if ($isCsv && is_resource($csvHandle)) {
                         fflush($csvHandle);
@@ -1448,8 +1711,9 @@ class Pexport extends \Bitrix\Main\Engine\Controller {
 
                 // для JSON строка-заголовок отсутствует (объекты), нумерация
                 // строк книги нужна только xlsx/csv
-                $rowNum = ($isJson || $isCsv) ? 0 : $ws->getHighestRow();
+                $rowNum = ($isJson || $isCsv || $isXml) ? 0 : $ws->getHighestRow();
                 if ($rowNum < 1) $rowNum = 1;
+                $tRows = microtime(true);
                 foreach ($rows as $fields) {
                     $recordId = $service->getRecordId(is_array($fields) ? $fields : []);
                     // сырые значения всех активных колонок строки (источник
@@ -1514,18 +1778,29 @@ class Pexport extends \Bitrix\Main\Engine\Controller {
                     ];
                     // накопитель сработавших правил строки (как в импорте)
                     $rowApplied = [];
+                    // колонки с правилом skipcol: индекс => true — колонка не
+                    // выводится в текущей строке (тег не вставляется в элемент)
+                    $skipCols = [];
+                    $colIdxLoop = 0;
                     foreach ($activeColumns as $column) {
                         $field = (string)($column['FIELD'] ?? '');
                         $rawValue = $rawValues[$field] ?? '';
+                        // изображение/файл: ID b_file переводится в выбранный
+                        // формат (path/id/name/external_id) ДО trim/case
+                        if ($field !== '' && in_array($field, $fileFields, true)) {
+                            $rawValue = $this->resolveFileValue($rawValue, (string)($column['PIC_MODE'] ?? 'path'));
+                        }
                         $value = $this->applyColumnValue($rawValue, is_array($column) ? $column : []);
 
                         // правила обработки колонки: transform (преобразование
-                        // значения) + skip (пропуск строки) — движок импорта
+                        // значения) + skip (пропуск строки) + skipcol (не выводить
+                        // колонку в строке) — движок импорта
                         $rules = self::normalizeExportRules((array)($column['RULES'] ?? []));
                         if ($rules) {
                             MapRules::$lastSkip = false;
                             MapRules::$lastDelete = false;
                             MapRules::$lastUnset = false;
+                            MapRules::$lastSkipCol = false;
                             MapRules::$lastApplied = [];
                             $options['from'] = $field;
                             $result = MapRules::processRules($rules, $value, $rawValues, $options);
@@ -1534,6 +1809,10 @@ class Pexport extends \Bitrix\Main\Engine\Controller {
                             foreach (MapRules::$lastApplied as $applied) {
                                 $applied['field'] = (string)($column['NAME'] ?? $field);
                                 $rowApplied[] = $applied;
+                            }
+                            if (!empty($result['skipcol'])) {
+                                // тег колонки не вставляется в элемент текущей строки
+                                $skipCols[$colIdxLoop] = true;
                             }
                             if (!empty($result['skip'])) {
                                 $skipRow = true;
@@ -1564,6 +1843,10 @@ class Pexport extends \Bitrix\Main\Engine\Controller {
                             );
                         }
                         $rowValues[] = $value;
+                        // skipcol: значение колонки в строке пустое (CSV/XLSX),
+                        // для JSON/XML колонка пропускается целиком при записи
+                        if (isset($skipCols[$colIdxLoop])) $rowValues[count($rowValues) - 1] = '';
+                        $colIdxLoop++;
                     }
                     if ($stepByStep && is_array($debugRow)) {
                         $debugRow['rules'] = $rowApplied;
@@ -1582,25 +1865,34 @@ class Pexport extends \Bitrix\Main\Engine\Controller {
                         continue;
                     }
 
-                    if ($isJson) {
-                        // потоковая дозапись строки JSON: компактный объект
-                        // (дозапись в конец файла, строка заканчивается запятой —
-                        // закрывающая скобка дописывается на финализации)
+                    if ($isJson || $isXml) {
+                        // потоковая дозапись строки JSON/XML: ключи объектов/
+                        // тегов — валидные идентификаторы: транслит названия
+                        // колонки (кириллица → латиница), только [a-z0-9_],
+                        // тире/пробелы → подчеркивания; дубликаты — с суффиксом
+                        // _2, _3... (кеш на лист, как у заголовков CSV)
                         $item = [];
                         $idx = 0;
-                        // ключи объектов — валидные идентификаторы: транслит
-                        // названия колонки (кириллица → латиница), только
-                        // [a-z0-9_], тире/пробелы → подчеркивания; дубликаты —
-                        // с суффиксом _2, _3...
                         foreach ($activeColumns as $column) {
                             $name = trim((string)($column['NAME'] ?? ''));
                             if ($name === '') $name = 'col'.($idx + 1);
                             $key = $this->jsonKeys[$idx] ?? null;
                             if ($key === null) {
-                                $key = ProfilesHelper::transliterate($name);
-                                $key = strtolower(preg_replace('/[^a-z0-9]+/i', '_', $key));
-                                $key = trim($key, '_');
-                                if ($key === '') $key = 'col'.($idx + 1);
+                                if (preg_match('/^[A-Za-z_][A-Za-z0-9_\-:.]*$/', $name)) {
+                                    // имя уже валидный идентификатор тега —
+                                    // используется как есть (g:image_link,
+                                    // gimage_link, g:sale-price; транслит
+                                    // вырезал бы двоеточие/дефис)
+                                    $key = strtolower($name);
+                                } else {
+                                    $key = ProfilesHelper::transliterate($name);
+                                    // двоеточие/дефис сохраняются: префикс
+                                    // пространства имен тега (g:image_link)
+                                    $key = strtolower(preg_replace('/[^a-z0-9:_\-]+/i', '_', $key));
+                                    $key = trim($key, '_:');
+                                }
+                                if ($key === '' || preg_match('/^[:.\-]/', $key)) $key = 'col'.($idx + 1);
+                                if (preg_match('/^[0-9]/', $key)) $key = 'col'.$key;
                                 if (isset($this->jsonKeysUsed[$key])) {
                                     $n = 2;
                                     while (isset($this->jsonKeysUsed[$key.'_'.$n])) $n++;
@@ -1610,27 +1902,84 @@ class Pexport extends \Bitrix\Main\Engine\Controller {
                                 $this->jsonKeys[$idx] = $key;
                             }
                             $item[$key] = $rowValues[$idx] ?? '';
+                            // skipcol: ключ в JSON-строке не пишется
+                            if (isset($skipCols[$idx])) unset($item[$key]);
                             $idx++;
                         }
-                        fwrite($jsonHandle, json_encode($item, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES).",\n");
+                        if ($isXml) {
+                            // одна строка = один самодостаточный тег-элемент
+                            // на строке файла (завершающий \n позволяет
+                            // ремонтировать хвост); имя тега = имя листа,
+                            // тег/атрибут/формат текста — опции колонки
+                            // XML_TAG, XML_ATTR_FIELD/XML_VALUE_FIELD, XML_TEXT_MODE
+                            $xmlRow = '<'.$xmlItemTag.'>';
+                            $xmlSkipRow = false;
+                            foreach ($activeColumns as $idx => $column) {
+                                if (isset($skipCols[$idx])) {
+                                    // skipcol: тег колонки не вставляется
+                                    continue;
+                                }
+                                if (self::isXmlTemplateColumn($column)) {
+                                    // колонка-шаблон: тег с атрибутами в имени
+                                    // колонки, каждый ### — слот со своим полем
+                                    $res = $this->buildXmlTemplateColumn($column, $rawValues, $fields, $service, $fileFields);
+                                    if (!empty($res['skip'])) {
+                                        $xmlSkipRow = true;
+                                        break;
+                                    }
+                                    $xmlRow .= $res['html'];
+                                    continue;
+                                }
+                                $key = $this->jsonKeys[$idx] ?? ('col'.($idx + 1));
+                                $xmlRow .= $this->buildXmlTag(
+                                    (string)$key,
+                                    (string)($rowValues[$idx] ?? ''),
+                                    is_array($column) ? $column : [],
+                                    $rawValues,
+                                    $fields,
+                                    $service,
+                                    $fileFields,
+                                    $picModes
+                                );
+                            }
+                            if ($xmlSkipRow) {
+                                // правило слота дало пропуск — строка не пишется
+                                if ((int)$recordId > 0) $lastId = (int)$recordId;
+                                $this->processStats['Пропущено строк'] = ((int)($this->processStats['Пропущено строк'] ?? 0)) + 1;
+                                continue;
+                            }
+                            $xmlRow .= '</'.$xmlItemTag.">\n";
+                            $tWrite = microtime(true);
+                            fwrite($xmlHandle, $xmlRow);
+                            $this->addTiming('write', $tWrite);
+                        } else {
+                            $tWrite = microtime(true);
+                            fwrite($jsonHandle, json_encode($item, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES).",\n");
+                            $this->addTiming('write', $tWrite);
+                        }
                     } elseif ($isCsv) {
                         // потоковая дозапись строки CSV: значения сразу в целевой
                         // кодировке (перекодировка готового файла не требуется)
                         $csvRow = [];
+                        $tWrite = microtime(true);
                         foreach ($rowValues as $value) {
                             $csvRow[] = $this->csvEncodeValue($value, $csvTargetCharset);
                         }
                         fputcsv($csvHandle, $csvRow, $csvDelimiter, '"', '\\');
+                        $this->addTiming('write', $tWrite);
                     } else {
                         $rowNum++;
                         $col = 1;
+                        $tWrite = microtime(true);
                         foreach ($rowValues as $value) {
                             $ws->setCellValue(Coordinate::stringFromColumnIndex($col).$rowNum, $value);
                             $col++;
                         }
+                        $this->addTiming('write', $tWrite);
                     }
                     if ((int)$recordId > 0) $lastId = (int)$recordId;
                     $processed++;
+                    $this->hitRows++;
                     $this->processStats['Выгружено строк'] = $processed;
                     $this->processStats['Текущий лист'] = (string)($sheetCfg['NAME'] ?? ('SHEET'.($sheetIdx + 1)));
                     if ($stepByStep) {
@@ -1641,6 +1990,7 @@ class Pexport extends \Bitrix\Main\Engine\Controller {
                         break 2;
                     }
                 }
+                $this->addTiming('rows', $tRows);
                 // реальный прогресс: обработано из общего количества по фильтру
                 $this->processStats['Прогресс, %'] = ($total > 0)
                     ? min(99, (int)floor($processed * 100 / $total))
@@ -1664,7 +2014,7 @@ class Pexport extends \Bitrix\Main\Engine\Controller {
                     $docRoot = \Bitrix\Main\Application::getDocumentRoot();
                     $parts = [];
                     foreach ($jsonSheetKeys as $key => $partIdx) {
-                        $parts[$key] = $docRoot.$tmpDir.'profile_'.$id.'_s'.$partIdx.'.json';
+                        $parts[$key] = $docRoot.$tmpDir.'profile_'.$id.'_s'.$partIdx.'.'.$tmpExt;
                     }
                     $parts = $this->jsonFinalizeParts($parts);
                     $out = @fopen($absPath, 'w');
@@ -1698,6 +2048,69 @@ class Pexport extends \Bitrix\Main\Engine\Controller {
                         if (is_file($partFile)) @unlink($partFile);
                     }
                 }
+            } elseif ($isXml) {
+                // XML: файл записан потоково — закрываем хендл, если хит
+                // прервался по таймеру в середине листа; при завершении
+                // дописываем закрывающий тег корня (пустая выгрузка —
+                // валидный пустой <items>); с шаблоном — собираем итоговый
+                // XML: литералы шаблона + part-файлы листов на месте макросов
+                if (is_resource($xmlHandle)) {
+                    fflush($xmlHandle);
+                    @flock($xmlHandle, LOCK_UN);
+                    fclose($xmlHandle);
+                    $xmlHandle = null;
+                }
+                if ($done && $jsonTemplateMode) {
+                    $docRoot = \Bitrix\Main\Application::getDocumentRoot();
+                    $parts = [];
+                    foreach ($jsonSheetKeys as $key => $partIdx) {
+                        $parts[$key] = $docRoot.$tmpDir.'profile_'.$id.'_s'.$partIdx.'.'.$tmpExt;
+                    }
+                    $out = @fopen($absPath, 'w');
+                    if (!$out) {
+                        throw new \Bitrix\Main\IO\IoException('Не удалось открыть файл выгрузки XML: '.$relPath);
+                    }
+                    $segments = preg_split('/#([A-Za-z0-9_\-]+)#/', $jsonTemplateRaw, -1, PREG_SPLIT_DELIM_CAPTURE);
+                    for ($i = 0; $i < count($segments); $i++) {
+                        if (($i % 2) === 0) {
+                            fwrite($out, $segments[$i]);
+                            continue;
+                        }
+                        $key = strtoupper(trim((string)$segments[$i]));
+                        if (isset($parts[$key]) && is_file($parts[$key])) {
+                            $in = @fopen($parts[$key], 'r');
+                            if ($in) {
+                                while (!feof($in)) {
+                                    fwrite($out, (string)fread($in, 262144));
+                                }
+                                fclose($in);
+                            }
+                        }
+                        // лист без данных/не в шаблоне — пустая строка
+                    }
+                    fflush($out);
+                    fclose($out);
+                    // part-файлы больше не нужны
+                    foreach ($parts as $partFile) {
+                        if (is_file($partFile)) @unlink($partFile);
+                    }
+                } elseif ($done && file_exists($absPath)) {
+                    $out = @fopen($absPath, 'a');
+                    if ($out) {
+                        fwrite($out, "</items>\n");
+                        fflush($out);
+                        fclose($out);
+                    }
+                }
+                // права: чтение+запись всем (0666) — как для xlsx
+                if (file_exists($absPath)) {
+                    @chmod($absPath, 0666);
+                }
+                \Awz\Allxls\Logger::debug('pexport.export: xml saved', [
+                    'profile_id' => $id, 'path' => $relPath,
+                    'size' => (int)@filesize($absPath),
+                    'processed' => $processed,
+                ]);
             } elseif ($isCsv) {
                 // CSV: файл уже записан потоково (fputcsv) — закрываем хендл,
                 // если хит прервался по таймеру в середине листа
@@ -1721,7 +2134,9 @@ class Pexport extends \Bitrix\Main\Engine\Controller {
                 \Awz\Allxls\Logger::debug('pexport.export: saving book', [
                     'profile_id' => $id, 'ext' => $fileExt, 'path' => $relPath,
                 ]);
+                $tSave = microtime(true);
                 $writer->save($absPath);
+                $this->addTiming('xlsx_save', $tSave);
                 $spreadsheet->disconnectWorksheets();
                 unset($spreadsheet);
                 // права: чтение+запись всем (0666), чтобы файл был доступен
@@ -1769,7 +2184,7 @@ class Pexport extends \Bitrix\Main\Engine\Controller {
                     : false;
                 if ($allowedDir === false || $finalCheck === false
                     || strpos($finalCheck, $allowedDir.DIRECTORY_SEPARATOR) !== 0
-                    || !in_array($finalExt, ['csv', 'xlsx', 'json'], true)) {
+                    || !in_array($finalExt, ['csv', 'xlsx', 'json', 'xml'], true)) {
                     \Awz\Allxls\Logger::error('pexport.export: final path denied', [
                         'profile_id' => $id, 'final_path' => $finalPath,
                     ]);
@@ -1832,6 +2247,8 @@ class Pexport extends \Bitrix\Main\Engine\Controller {
                 'processed' => $processed, 'sheetIdx' => $sheetIdx, 'lastId' => $lastId,
                 'stateFile' => $stateFile, 'stateSize' => (int)@filesize($stateFile),
             ]);
+            // тайминги хита (диагностика скорости выгрузки)
+            $this->logHitTiming($id);
 
             if ($done) {
                 $this->processStats['Прогресс, %'] = 100;
@@ -1858,6 +2275,13 @@ class Pexport extends \Bitrix\Main\Engine\Controller {
                     : null,
             ];
         } catch (\Throwable $e) {
+            // тайминги хита при падении (диагностика скорости выгрузки)
+            try { $this->logHitTiming($id, ' (exception)'); } catch (\Throwable $ignored) {}
+            if (isset($xmlHandle) && is_resource($xmlHandle)) {
+                @flock($xmlHandle, LOCK_UN);
+                fclose($xmlHandle);
+                $xmlHandle = null;
+            }
             if (isset($csvHandle) && is_resource($csvHandle)) {
                 @flock($csvHandle, LOCK_UN);
                 fclose($csvHandle);
@@ -2111,7 +2535,7 @@ class Pexport extends \Bitrix\Main\Engine\Controller {
                 ];
                 continue;
             }
-            if ($type !== 'transform' && $type !== 'skip') continue;
+            if ($type !== 'transform' && $type !== 'skip' && $type !== 'skipcol') continue;
 
             // обратная совместимость: условие прямо в правиле (без CONDITIONS)
             $conditions = (isset($rule['CONDITIONS']) && is_array($rule['CONDITIONS']))
@@ -2168,6 +2592,244 @@ class Pexport extends \Bitrix\Main\Engine\Controller {
     protected function fileUrl(string $relPath): string
     {
         return $relPath !== '' ? $relPath : '';
+    }
+
+    /**
+     * Формат файла выгрузки: EXPORT_FILE_EXT, иначе — расширение FILE_PATH.
+     */
+    protected function exportFileExt(array $settings): string
+    {
+        $ext = strtolower(trim((string)($settings['EXPORT_FILE_EXT'] ?? '')));
+        if ($ext === '') {
+            $ext = strtolower(pathinfo((string)($settings['FILE_PATH'] ?? ''), PATHINFO_EXTENSION));
+        }
+        return $ext;
+    }
+
+    /**
+     * Колонка-шаблон XML: тег с атрибутами прописан в имени колонки
+     * (содержит ### или <), каждый ### — слот со своим полем.
+     */
+    public static function isXmlTemplateColumn($column): bool
+    {
+        if (!is_array($column)) return false;
+        $name = (string)($column['NAME'] ?? '');
+        return (strpos($name, '###') !== false || strpos($name, '<') !== false);
+    }
+
+    /**
+     * Сборка значения колонки-шаблона XML: тег с атрибутами прописан
+     * в имени колонки, например <g:availability name="###">###</g:availability>;
+     * каждый ### — слот (XML_SLOTS) со своим полем и настройками
+     * (TRIM/CASE/RULES/XML_TEXT_MODE/PIC_MODE). Если ### стоит внутри
+     * кавычек атрибута (= "###") — значение экранируется как атрибут,
+     * иначе — как текст (escape или CDATA по настройке слота).
+     *
+     * @return array {html: string, skip: bool} — skip: правило слота
+     *     потребовало пропустить всю строку выгрузки
+     */
+    protected function buildXmlTemplateColumn(array $column, array $rawValues, array $fields, ExportBase $service, array $fileFields = []): array
+    {
+        $template = (string)($column['NAME'] ?? '');
+        $slots = is_array($column['XML_SLOTS'] ?? null) ? $column['XML_SLOTS'] : [];
+
+        // конфиг слотов для макросов #COL_*# (формат импорта)
+        $columnsCfg = [];
+        foreach ($slots as $slot) {
+            $field = (string)($slot['FIELD'] ?? '');
+            if ($field === '' || isset($columnsCfg[$field])) continue;
+            $columnsCfg[$field] = ['LETTER' => '', 'HEADER' => '', 'ALIAS' => ''];
+        }
+        $options = [
+            'columns' => $columnsCfg,
+            'iblock_id' => '',
+            'entity_id' => '',
+        ];
+
+        $segments = explode('###', $template);
+        $total = count($segments);
+        $html = '';
+        $slotIdx = 0;
+        for ($i = 0; $i < $total; $i++) {
+            $html .= $segments[$i];
+            if ($i === $total - 1) break;
+            $slot = is_array($slots[$slotIdx] ?? null) ? $slots[$slotIdx] : null;
+            $slotIdx++;
+            if (!$slot || (string)($slot['FIELD'] ?? '') === '') {
+                continue; // слот без поля — пустое значение
+            }
+            $field = (string)$slot['FIELD'];
+            $value = (string)($rawValues[$field]
+                ?? $service->extractFieldValue($fields, $field, (string)($slot['DELIMETER'] ?? ', ')));
+            if (in_array($field, $fileFields, true)) {
+                // изображение/файл: формат вывода — опция слота PIC_MODE
+                $value = $this->resolveFileValue($value, (string)($slot['PIC_MODE'] ?? 'path'));
+            }
+            $value = $this->applyColumnValue($value, $slot);
+
+            // правила обработки слота (transform + skip + skipcol, движок импорта)
+            $rules = self::normalizeExportRules((array)($slot['RULES'] ?? []));
+            if ($rules) {
+                MapRules::$lastSkip = false;
+                MapRules::$lastDelete = false;
+                MapRules::$lastUnset = false;
+                MapRules::$lastSkipCol = false;
+                MapRules::$lastApplied = [];
+                $options['from'] = $field;
+                $result = MapRules::processRules($rules, $value, $rawValues, $options);
+                $value = $result['value'];
+                if (!empty($result['skip'])) {
+                    return ['html' => '', 'skip' => true];
+                }
+                if (!empty($result['skipcol'])) {
+                    // skipcol слота: значение слота пустое (### → пусто)
+                    $value = '';
+                }
+            }
+
+            // ### внутри кавычек атрибута (= "###" / ='###') — значение
+            // атрибута (всегда экранирование), иначе — текст тега
+            // (escape | cdata | none)
+            $isAttr = preg_match('/=\s*"[^"]*$/', $html) || preg_match("/=\s*'[^']*$/", $html);
+            $slotMode = (string)($slot['XML_TEXT_MODE'] ?? 'escape');
+            if ($isAttr) {
+                $html .= \Awz\Allxls\Helper\ProfilesHelper::xmlEscape($value);
+            } elseif ($slotMode === 'cdata') {
+                $html .= $this->xmlCdata($value);
+            } elseif ($slotMode === 'none') {
+                $html .= $value;
+            } else {
+                $html .= \Awz\Allxls\Helper\ProfilesHelper::xmlEscape($value);
+            }
+        }
+        return ['html' => $html, 'skip' => false];
+    }
+
+    /**
+     * Значение файлового поля (PREVIEW_PICTURE/DETAIL_PICTURE/свойство «Файл»)
+     * в выбранном формате (опция колонки PIC_MODE, шестеренка):
+     *  - path (по умолчанию) — путь к файлу (/upload/...);
+     *  - id — ID файла (b_file);
+     *  - name — имя файла (FILE_NAME);
+     *  - external_id — внешний код файла (EXTERNAL_ID из b_file).
+     * Файл ID < 1 или не найден → пустая строка.
+     */
+    protected function resolveFileValue($fileId, string $mode = 'path'): string
+    {
+        $fileId = (int)$fileId;
+        if ($fileId <= 0) return '';
+        if (!in_array($mode, ['id', 'name', 'external_id'], true)) {
+            // path и неизвестные режимы — путь (обратная совместимость)
+            return (string)\CFile::GetPath($fileId);
+        }
+        if ($mode === 'id') return (string)$fileId;
+        static $cache = [];
+        if (!isset($cache[$fileId])) {
+            $dbRes = \CFile::GetByID($fileId);
+            $cache[$fileId] = is_object($dbRes) ? (array)($dbRes->Fetch() ?: []) : [];
+        }
+        $file = $cache[$fileId];
+        if (!$file) return '';
+        if ($mode === 'name') return (string)($file['FILE_NAME'] ?? '');
+        return (string)($file['EXTERNAL_ID'] ?? '');
+    }
+
+    /**
+     * Обертка значения в CDATA-секцию (вхождение ]]> экранируется
+     * разбиением на две секции).
+     */
+    protected function xmlCdata(string $value): string
+    {
+        // пустое значение — тег без CDATA-обертки
+        if ($value === '') return '';
+        return '<![CDATA['.str_replace(']]>', ']]]]><![CDATA[>', $value).']]>';
+    }
+
+    /**
+     * Значение XML-тега колонки с учетом настроек (шаг 3, формат .xml):
+     *  - XML_TAG — имя тега (можно с префиксом: g:availability) или полный
+     *    шаблон вида <g:availability name="###">###</g:availability>;
+     *    вхождения ###: первое — значение атрибута, второе — значение тега
+     *    (пустой шаблон — тег по транслиту названия колонки);
+     *  - XML_ATTR_FIELD / XML_VALUE_FIELD — поля источника для значения
+     *    атрибута и значения тега (пусто — значение самой колонки);
+     *  - XML_TEXT_MODE — escape (экранирование спецсимволов, по умолчанию)
+     *    | cdata (обертка <![CDATA[...]]>).
+     */
+    protected function buildXmlTag(
+        string $fallbackKey,
+        string $value,
+        array $column,
+        array $rawValues,
+        array $fields,
+        ExportBase $service,
+        array $fileFields = [],
+        array $picModes = []
+    ): string {
+        $tag = trim((string)($column['XML_TAG'] ?? ''));
+        $mode = (string)($column['XML_TEXT_MODE'] ?? 'escape');
+        if (!in_array($mode, ['escape', 'cdata', 'none'], true)) $mode = 'escape';
+
+        // значение тега: выбранное поле или значение самой колонки
+        $valueField = trim((string)($column['XML_VALUE_FIELD'] ?? ''));
+        if ($valueField !== '' && $valueField !== (string)($column['FIELD'] ?? '')) {
+            $value = (string)($rawValues[$valueField]
+                ?? $service->extractFieldValue($fields, $valueField, ', '));
+            if (in_array($valueField, $fileFields, true)) {
+                // файловое поле: формат по опции PIC_MODE колонки-цели
+                $value = $this->resolveFileValue($value, (string)($picModes[$valueField] ?? 'path'));
+            }
+        }
+        $content = match ($mode) {
+            'cdata' => $this->xmlCdata($value),
+            'none' => $value,
+            default => \Awz\Allxls\Helper\ProfilesHelper::xmlEscape($value),
+        };
+
+        // значение атрибута: выбранное поле или значение самой колонки
+        $attrField = trim((string)($column['XML_ATTR_FIELD'] ?? ''));
+        $attrValue = '';
+        if ($attrField !== '') {
+            $attrRaw = (string)($rawValues[$attrField]
+                ?? $service->extractFieldValue($fields, $attrField, ', '));
+            if (in_array($attrField, $fileFields, true)) {
+                $attrRaw = $this->resolveFileValue($attrRaw, (string)($picModes[$attrField] ?? 'path'));
+            }
+            $attrValue = \Awz\Allxls\Helper\ProfilesHelper::xmlEscape($attrRaw);
+        }
+
+        if ($tag === '') {
+            return '<'.$fallbackKey.'>'.$content.'</'.$fallbackKey.'>';
+        }
+
+        if (strpos($tag, '<') === false) {
+            // имя тега (возможно с префиксом); ### — значение атрибута;
+            // закрывающий тег — только имя, без атрибутов
+            $tagName = trim((string)(explode(' ', trim($tag))[0] ?? $tag));
+            if (strpos($tag, '###') !== false) {
+                if ($attrValue !== '') {
+                    $tag = preg_replace('/###/', $attrValue, $tag, 1);
+                } else {
+                    // атрибут не выбран — убираем ### вместе с пустым атрибутом
+                    $tag = trim(preg_replace('/\S*###/', '', $tag, 1));
+                    $tagName = trim((string)(explode(' ', trim($tag))[0] ?? $tag));
+                }
+            } elseif ($attrValue !== '') {
+                // атрибут выбран, в имени тега нет ### — добавляем name="..."
+                $tag .= ' name="'.$attrValue.'"';
+            }
+            return '<'.$tag.'>'.$content.'</'.$tagName.'>';
+        }
+
+        // полный шаблон тега: 1-е ### — атрибут, 2-е — значение тега
+        $count = 0;
+        if ($attrValue !== '') {
+            $tag = preg_replace('/###/', $attrValue, $tag, 1, $count);
+        } else {
+            $tag = preg_replace('/[a-zA-Z0-9_\-:]+\s*=\s*"###"\s*/', '', $tag, 1, $count);
+        }
+        $tag = preg_replace('/###/', $content, $tag, 1);
+        return $tag;
     }
 
     /**

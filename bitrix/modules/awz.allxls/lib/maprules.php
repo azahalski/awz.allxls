@@ -48,6 +48,9 @@ class MapRules {
     /** @var bool сработало правило «не обрабатывать значение» (TYPE=unset) — поле исключается из загрузки; сбрасывает вызывающий код */
     public static bool $lastUnset = false;
 
+    /** @var bool сработало правило «пропустить колонку» (TYPE=skipcol) — колонка не выводится в текущей строке (экспорт); сбрасывает вызывающий код */
+    public static bool $lastSkipCol = false;
+
     /**
      * Применение всех настроек и правил сопоставления колонки к значению.
      *
@@ -179,8 +182,8 @@ class MapRules {
             // фиксация сработавшего правила (для технической информации/логов)
             self::$lastApplied[] = [
                 'type' => $type,
-                'action' => ($type === 'skip' || $type === 'delete' || $type === 'unset') ? '' : (string)($rule['ACTION'] ?? ''),
-                'aval' => ($type === 'skip' || $type === 'delete' || $type === 'unset') ? '' : (string)($rule['ACTION_VALUE'] ?? ''),
+                'action' => ($type === 'skip' || $type === 'delete' || $type === 'unset' || $type === 'skipcol') ? '' : (string)($rule['ACTION'] ?? ''),
+                'aval' => ($type === 'skip' || $type === 'delete' || $type === 'unset' || $type === 'skipcol') ? '' : (string)($rule['ACTION_VALUE'] ?? ''),
                 'rule' => $rule,
             ];
 
@@ -189,6 +192,17 @@ class MapRules {
                 // загрузки (не попадает в элемент), строка НЕ пропускается —
                 // остальные поля обрабатываются штатно
                 self::$lastUnset = true;
+                self::$lastSkipRule = $rule;
+                self::$lastSkipValue = $value;
+                continue;
+            }
+
+            if ($type === 'skipcol') {
+                // правило «пропустить колонку» (экспорт): значение/тег колонки
+                // НЕ выводится в текущей строке, строка НЕ пропускается —
+                // остальные поля обрабатываются штатно. В импорте работает
+                // как unset (поле исключается из элемента)
+                self::$lastSkipCol = true;
                 self::$lastSkipRule = $rule;
                 self::$lastSkipValue = $value;
                 continue;
@@ -230,7 +244,7 @@ class MapRules {
                 $value = self::applyAction($action, $value, $aval, $aval2, $value, $rowValues, $options);
             }}
 
-        return ['value' => $value, 'skip' => $skip, 'unset' => self::$lastUnset];
+        return ['value' => $value, 'skip' => $skip, 'unset' => self::$lastUnset, 'skipcol' => self::$lastSkipCol];
     }
 
     /**
@@ -453,6 +467,9 @@ class MapRules {
             case 'build_json':
                 // сформировать финальное значение-JSON из шаблона (aval)
                 return self::buildJson($aval, $value, $rowValues, $options);
+            case 'xml_escape':
+                // экранировать спецсимволы XML (& < > " ' — сущности)
+                return Helper\ProfilesHelper::xmlEscape($value);
             case 'json_html':
                 // сформировать HTML-таблицу из JSON
                 return self::jsonHtml($value);

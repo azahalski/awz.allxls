@@ -56,6 +56,20 @@ class ProfilesHelper {
     }
 
     /**
+     * Экранирование спецсимволов XML (глобальная функция модуля):
+     * & < > " ' — XML-сущности. Используется при выгрузке XML (текст
+     * тегов/атрибутов, режим escape) и доступна как действие правил
+     * обработки xml_escape (MapRules).
+     *
+     * @param string $value исходное значение
+     * @return string
+     */
+    public static function xmlEscape(string $value): string
+    {
+        return htmlspecialchars($value, ENT_XML1 | ENT_QUOTES, 'UTF-8');
+    }
+
+    /**
      * Приведение значения CSV к UTF-8 (файлы в cp1251 перекодируются).
      *
      * @param string $value исходное значение

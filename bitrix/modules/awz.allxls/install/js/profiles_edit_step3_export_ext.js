@@ -231,9 +231,23 @@
                                         col.SECTION_VALUE = ['id', 'code', 'xml_id'].indexOf(settings.SECTION_VALUE) >= 0
                                             ? settings.SECTION_VALUE : '';
                                     }
-                                    // правила в формате импорта: transform + skip
+                                    // XML-опции колонки (выгрузка .xml)
+                                    if (typeof settings.XML_TAG !== 'undefined') {
+                                        col.XML_TAG = settings.XML_TAG || '';
+                                        col.XML_ATTR_FIELD = settings.XML_ATTR_FIELD || '';
+                                        col.XML_VALUE_FIELD = settings.XML_VALUE_FIELD || '';
+                                    }
+                                    if (typeof settings.XML_TEXT_MODE !== 'undefined') {
+                                        col.XML_TEXT_MODE = ['cdata', 'none'].indexOf(settings.XML_TEXT_MODE) >= 0
+                                            ? settings.XML_TEXT_MODE : 'escape';
+                                    }
+                                    if (typeof settings.PIC_MODE !== 'undefined') {
+                                        col.PIC_MODE = ['path', 'id', 'name', 'external_id'].indexOf(settings.PIC_MODE) >= 0
+                                            ? settings.PIC_MODE : 'path';
+                                    }
+                                    // правила в формате импорта: transform + skip + skipcol
                                     col.RULES = (settings.RULES || []).filter(function (rule) {
-                                        return rule && (rule.TYPE === 'skip' || rule.TYPE === 'transform');
+                                        return rule && (rule.TYPE === 'skip' || rule.TYPE === 'transform' || rule.TYPE === 'skipcol');
                                     });
                                 }
                                 popup.close();

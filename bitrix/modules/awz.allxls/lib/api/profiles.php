@@ -497,7 +497,7 @@ class Profiles extends \Bitrix\Main\Engine\Controller {
             if ($isExport) {
                 // экспорт: файл выгрузки создается при экспорте, проверяем только путь и расширение
                 $ext = strtolower(pathinfo($filePath, PATHINFO_EXTENSION));
-                if (!in_array($ext, ['csv', 'xlsx', 'json'], true)
+                if (!in_array($ext, ['csv', 'xlsx', 'json', 'xml'], true)
                     || strpos($filePath, '/upload/awz.allxls/') !== 0) {
                     $this->addError(new \Bitrix\Main\Error(
                         Loc::getMessage('AWZ_ALLXLS_API_PROFILES_FILE_EXPORT_INVALID'),

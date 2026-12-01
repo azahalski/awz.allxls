@@ -749,6 +749,7 @@
             var controlIdMap = {
                 ruleTransform: 'transform',
                 ruleSkip: 'skip',
+                ruleSkipCol: 'skipcol',
                 ruleDelete: 'delete',
                 ruleUnset: 'unset',
                 ruleEntity: 'entity'
@@ -785,7 +786,7 @@
                         AGG: normAgg(v),
                         CONDITIONS: directChildren(id).map(convert)
                     };
-                    if (type !== 'skip' && type !== 'delete' && type !== 'unset') {
+                    if (type !== 'skip' && type !== 'skipcol' && type !== 'delete' && type !== 'unset') {
                         rule.ACTION = v.action || 'replace';
                         rule.ACTION_VALUE = v.aval || '';
                         rule.ACTION_VALUE2 = v.aval2 || '';
@@ -818,6 +819,7 @@
             var controlIdMap = {
                 transform: 'ruleTransform',
                 skip: 'ruleSkip',
+                skipcol: 'ruleSkipCol',
                 delete: 'ruleDelete',
                 unset: 'ruleUnset',
                 entity: 'ruleEntity'
@@ -859,7 +861,7 @@
             var children = (rules || []).map(function (r, i) {
                 var controlId = controlIdMap[r.TYPE] || 'ruleTransform';
                 var values = aggValues(r.AGG);
-                if (r.TYPE !== 'skip' && r.TYPE !== 'delete' && r.TYPE !== 'unset') {
+                if (r.TYPE !== 'skip' && r.TYPE !== 'skipcol' && r.TYPE !== 'delete' && r.TYPE !== 'unset') {
                     values.action = r.ACTION || 'replace';
                     values.aval = r.ACTION_VALUE || '';
                     values.aval2 = r.ACTION_VALUE2 || '';

@@ -76,6 +76,7 @@ use Bitrix\Main\Localization\Loc;
         var saved = pathInput ? pathInput.value : '';
         if (/\.xlsx$/i.test(saved)) showExtBtn('xlsx');
         else if (/\.json$/i.test(saved)) showExtBtn('json');
+        else if (/\.xml$/i.test(saved)) showExtBtn('xml');
         else showExtBtn('csv');
 
         // === кодировка CSV: показ/скрытие и передача на сервер ===

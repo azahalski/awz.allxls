@@ -112,7 +112,7 @@ class Map extends \Bitrix\Main\Engine\Controller {
                 }
             }
 
-            // СЂРµР·РѕР»РІ Р»РёСЃС‚Р°: РєР»РёРµРЅС‚ РїРµСЂРµРґР°С‘С‚ РёРјСЏ Р»РёСЃС‚Р°, РІ РЅР°СЃС‚СЂРѕР№РєР°С… РєР»СЋС‡ РјРѕР¶РµС‚ Р±С‹С‚СЊ SHEET1/SHEET2
+            // СЂРµР·РѕР»РІ Р»РёСЃС‚Р°: РєР»РёРµРЅС‚ РїРµСЂРµРґР°С�С‚ РёР�СЏ Р»РёСЃС‚Р°, РІ РЅР°СЃС‚СЂРѕР№РєР°С… РєР»СЋС‡ Р�РѕР¶РµС‚ Р±С‹С‚СЊ SHEET1/SHEET2
             $sheetsCfg = is_array($profile['SETTINGS']['SHEETS'] ?? null) ? $profile['SETTINGS']['SHEETS'] : [];
             if (!isset($sheetsCfg[$sheet])) {
                 foreach ($sheetsCfg as $sheetKey => $sheetCfg) {
@@ -174,7 +174,7 @@ class Map extends \Bitrix\Main\Engine\Controller {
             <div class="awz-allxls-mapdlg adm-workarea">
 
                 <div class="awz-allxls-mapdlg__row">
-                    <label class="awz-allxls-mapdlg__label">Использовать для поиска элемента:</label>
+                    <label class="awz-allxls-mapdlg__label">�спользовать для поиска элемента:</label>
                     <input type="checkbox" name="MAP_SEARCH_USE"<?=$searchUse?> value="Y">
                     <select name="MAP_SEARCH_MODE" class="awz-allxls-mapdlg__search-mode">
                         <option value="eq"<?=$searchMode === 'eq' ? ' selected' : ''?>>полное совпадение</option>
@@ -210,7 +210,7 @@ class Map extends \Bitrix\Main\Engine\Controller {
                     <div class="awz-allxls-mapdlg__toggles" data-toggle-group="single" data-toggle-target="MAP_CASE">
                         <button type="button" class="awz-allxls-mapdlg__toggle<?=$case === '' ? ' awz-allxls-mapdlg__toggle--active' : ''?>" data-value="">как есть</button>
                         <button type="button" class="awz-allxls-mapdlg__toggle<?=$case === 'lower' ? ' awz-allxls-mapdlg__toggle--active' : ''?>" data-value="lower">нижний</button>
-                        <button type="button" class="awz-allxls-mapdlg__toggle<?=$case === 'upper' ? ' awz-allxls-mapdlg__toggle--active' : ''?>" data-value="upper">ВЕРХНИЙ</button>
+                        <button type="button" class="awz-allxls-mapdlg__toggle<?=$case === 'upper' ? ' awz-allxls-mapdlg__toggle--active' : ''?>" data-value="upper">ВЕРХН�Й</button>
                         <button type="button" class="awz-allxls-mapdlg__toggle<?=$case === 'firstupper' ? ' awz-allxls-mapdlg__toggle--active' : ''?>" data-value="firstupper">Заглавная</button>
                     </div>
                 </div>
@@ -433,6 +433,7 @@ class Map extends \Bitrix\Main\Engine\Controller {
         return [
             'transform' => 'Преобразовать значение',
             'skip' => 'Пропустить обработку строки',
+            'skipcol' => 'Пропустить колонку (не выводить значение)',
             'delete' => 'Удалить элемент',
             'unset' => 'Не обрабатывать значение (unset)',
             'entity' => 'Преобразовать существующее значение',
@@ -504,6 +505,9 @@ class Map extends \Bitrix\Main\Engine\Controller {
             // (справочник: {"UF_NAME":"test","XML_ID":"test"}; элемент: {"NAME":"..","IBLOCK_ID":"5",...});
             // если привязка не найдена — запись создается и привязывается к ней
             'build_new' => !$inp ? 'сформировать новое значение (создать при отсутствии)' : ['aval'],
+            // экранировать спецсимволы XML: & < > " ' — сущности
+            // (для выгрузки XML, когда текст тега — «без преобразования»)
+            'xml_escape' => !$inp ? 'экранировать спецсимволы XML' : [],
             'formula' => !$inp ? 'применить формулу' : ['aval']
         ];
     }
@@ -513,7 +517,7 @@ class Map extends \Bitrix\Main\Engine\Controller {
      */
     public static function getRuleActionsNoValue(): array
     {
-        return ['lower', 'upper', 'firstupper', 'translit', 'unique_code', 'json_html'];
+        return ['lower', 'upper', 'firstupper', 'translit', 'unique_code', 'json_html', 'xml_escape'];
     }
 
     /**
@@ -568,7 +572,7 @@ class Map extends \Bitrix\Main\Engine\Controller {
             if ($result->getType() === \Bitrix\Main\EventResult::SUCCESS) {
                 $params = $result->getParameters();
                 if (isset($params['macros']) && is_array($params['macros'])) {
-                    // Используем оператор + для сохранения ключей
+                    // �спользуем оператор + для сохранения ключей
                     $macros = $params['macros'] + $macros;
                 }
             }
@@ -626,6 +630,7 @@ class Map extends \Bitrix\Main\Engine\Controller {
             'skip' => 'ruleSkip',
             'delete' => 'ruleDelete',
             'unset' => 'ruleUnset',
+            'skipcol' => 'ruleSkipCol',
             'entity' => 'ruleEntity',
         ];
         return $map[$type] ?? 'ruleTransform';
@@ -638,7 +643,7 @@ class Map extends \Bitrix\Main\Engine\Controller {
      *  - CondGroup (корень) — набор правил;
      *  - правило (ruleTransform / ruleSkip / ruleEntity) — группа: действие в заголовке
      *    + вложенные условия (множественные, неограниченная вложенность через condGroup);
-     *  - cond — условие (лист), condGroup — вложенная группа условий (И/ИЛИ).
+     *  - cond — условие (лист), condGroup — вложенная группа условий (�/�Л�).
      *
      * @param array $groups группы полей сущности
      * @return array
@@ -647,7 +652,7 @@ class Map extends \Bitrix\Main\Engine\Controller {
     {
         $currentSourceValues = self::getRuleCurrentValues($groups, $columns, $from, $key);
 
-        // визуальная логика И/ИЛИ для групп условий
+        // визуальная логика �/�Л� для групп условий
         $groupVisual = [
             'controls' => ['fLevel', 'notLevel'],
             'values' => [
@@ -657,10 +662,10 @@ class Map extends \Bitrix\Main\Engine\Controller {
                 ['fLevel' => 'OR', 'notLevel' => 'Y'],
             ],
             'logic' => [
-                ['style' => 'condition-logic-and', 'message' => 'И'],
-                ['style' => 'condition-logic-or', 'message' => 'ИЛИ'],
-                ['style' => 'condition-logic-and', 'message' => 'И НЕ'],
-                ['style' => 'condition-logic-or', 'message' => 'ИЛИ НЕ'],
+                ['style' => 'condition-logic-and', 'message' => '�'],
+                ['style' => 'condition-logic-or', 'message' => '�Л�'],
+                ['style' => 'condition-logic-and', 'message' => '� НЕ'],
+                ['style' => 'condition-logic-or', 'message' => '�Л� НЕ'],
             ],
         ];
 
@@ -697,7 +702,7 @@ class Map extends \Bitrix\Main\Engine\Controller {
             'group' => false,
             'label' => 'Условие',
             'defaultText' => 'Условие',
-            'showIn' => ['ruleTransform', 'ruleSkip', 'ruleDelete', 'ruleUnset', 'ruleEntity', 'condGroup'],
+            'showIn' => ['ruleTransform', 'ruleSkip', 'ruleSkipCol', 'ruleDelete', 'ruleUnset', 'ruleEntity', 'condGroup'],
             'control' => [
                 'Если ',
                 [
@@ -735,7 +740,7 @@ class Map extends \Bitrix\Main\Engine\Controller {
             'group' => true,
             'label' => 'Группа условий',
             'defaultText' => 'Группа условий',
-            'showIn' => ['ruleTransform', 'ruleSkip', 'ruleDelete', 'ruleUnset', 'ruleEntity', 'condGroup'],
+            'showIn' => ['ruleTransform', 'ruleSkip', 'ruleSkipCol', 'ruleDelete', 'ruleUnset', 'ruleEntity', 'condGroup'],
             'visual' => $groupVisual,
             'control' => [
                 [
@@ -868,6 +873,35 @@ class Map extends \Bitrix\Main\Engine\Controller {
             'visual' => $groupVisual,
             'control' => [
                 'Не обрабатывать значение, если ',
+                [
+                    'id' => 'fLevel',
+                    'name' => 'aggregator',
+                    'type' => 'select',
+                    'values' => ['AND' => 'все условия', 'OR' => 'любое из условий'],
+                    'defaultValue' => 'AND',
+                ],
+                [
+                    'id' => 'notLevel',
+                    'name' => 'not',
+                    'type' => 'select',
+                    'values' => ['N' => 'выполнено(ы)', 'Y' => 'не выполнено(ы)'],
+                    'defaultValue' => 'N',
+                ],
+            ],
+        ];
+
+        // правило 2d: пропустить колонку (skipcol, экспорт) — колонка не
+        // выводится в текущей строке (тег не вставляется в элемент выгрузки),
+        // строка обрабатывается штатно; в импорте работает как unset
+        $rules[] = [
+            'controlId' => 'ruleSkipCol',
+            'group' => true,
+            'label' => 'Пропустить колонку (не выводить значение)',
+            'defaultText' => 'Пропустить колонку',
+            'showIn' => ['CondGroup'],
+            'visual' => $groupVisual,
+            'control' => [
+                'Пропустить колонку, если ',
                 [
                     'id' => 'fLevel',
                     'name' => 'aggregator',

@@ -1342,6 +1342,7 @@ class Pimport extends Chain\Rules {
                     $this->rowSkipRules = false;
                     $this->rowDeleteRules = false;
                     MapRules::$lastUnset = false;
+                    MapRules::$lastSkipCol = false;
                     // #ELEMENT_FOUND# не должен тянуться с предыдущей строки:
                     // в полной сборке он всегда «не найден», реальное значение
                     // станет известно в processItem после поиска элемента
@@ -1699,6 +1700,7 @@ class Pimport extends Chain\Rules {
                     $this->rowSkipRules = false;
                     $this->rowDeleteRules = false;
                     MapRules::$lastUnset = false;
+                    MapRules::$lastSkipCol = false;
                     // #ELEMENT_FOUND# не должен тянуться с предыдущей строки:
                     // в полной сборке он всегда «не найден», реальное значение
                     // станет известно в processItem после поиска элемента
@@ -2477,10 +2479,11 @@ class Pimport extends Chain\Rules {
                 ], $rowValues, $key, $columns, (string)$entityId);
                 //if ($processed === '') continue;
 
-                // правило «не обрабатывать значение» (TYPE=unset): поле
-                // исключается из загрузки — не попадает в элемент, строка
-                // обрабатывается штатно (остальные поля без изменений)
-                if (MapRules::$lastUnset) {
+                // правило «не обрабатывать значение» (TYPE=unset) и
+                // «пропустить колонку» (TYPE=skipcol, экспортное — в импорте
+                // работает так же): поле исключается из загрузки — не попадает
+                // в элемент, строка обрабатывается штатно
+                if (MapRules::$lastUnset || MapRules::$lastSkipCol) {
                     unset($item[$field]);
                     $fieldHist[$field][] = ['col' => $colLabel, 'unset' => true];
                     $colFinal[] = ['field' => $field, 'value' => '', 'unset' => true];
@@ -2720,6 +2723,7 @@ class Pimport extends Chain\Rules {
         // по устаревшему значению прошлой строки — сбрасываем: в сборках
         // этапов сохранения правило оценится уже по реальному значению
         MapRules::$lastUnset = false;
+        MapRules::$lastSkipCol = false;
         // опция «пропускать строку, если элемент не найден»: новые элементы не добавляются
         if ($existing === null && $this->skipIfNotFound) {
             Logger::debug('Строка пропущена: элемент не найден (SKIP_IF_NOT_FOUND)', [

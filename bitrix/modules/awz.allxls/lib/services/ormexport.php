@@ -473,6 +473,14 @@ class ormexport extends iblockexport
     }
 
     /**
+     * @inheritDoc
+     */
+    public function getFileFields(string $entityId): array
+    {
+        return [];
+    }
+
+    /**
      * Значение поля записи: путь ссылки 'A.B.FIELD' читается из записи
      * по алиасу 'A_B_FIELD'; остальное — как у инфоблока.
      *

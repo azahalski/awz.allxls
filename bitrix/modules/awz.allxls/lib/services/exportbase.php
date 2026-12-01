@@ -63,4 +63,14 @@ interface ExportBase
      * @return string
      */
     public function extractFieldValue(array $record, string $field, string $delimiter = ', ', array $opts = []): string;
+
+    /**
+     * Коды полей-изображений (файлов b_file), чье «сырое» значение в записи —
+     * ID файла. Для таких колонок доступна опция PIC_MODE (формат вывода:
+     * путь | ID | имя файла | внешний код файла).
+     *
+     * @param string $entityId ID сущности-источника
+     * @return array
+     */
+    public function getFileFields(string $entityId): array;
 }

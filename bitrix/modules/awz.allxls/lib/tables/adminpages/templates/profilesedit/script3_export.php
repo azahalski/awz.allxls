@@ -48,7 +48,14 @@ use Bitrix\Main\Localization\Loc;
             loaderId: 'awz_allxls_profile_export_loader',
             saveBtnId: 'awz_allxls_profile_export_save',
             saveBtnNextId: 'awz_allxls_profile_export_save_next',
-            singleSheet: <?=((string)($settings['FILE_PATH'] ?? '') !== '' && strtolower(pathinfo((string)$settings['FILE_PATH'], PATHINFO_EXTENSION)) === 'csv') ? 'true' : 'false'?>
+            singleSheet: <?=((string)($settings['FILE_PATH'] ?? '') !== '' && strtolower(pathinfo((string)$settings['FILE_PATH'], PATHINFO_EXTENSION)) === 'csv') ? 'true' : 'false'?>,
+            isXml: <?php
+                $ext3 = strtolower(trim((string)($settings['EXPORT_FILE_EXT'] ?? '')));
+                if ($ext3 === '') {
+                    $ext3 = strtolower(pathinfo((string)($settings['FILE_PATH'] ?? ''), PATHINFO_EXTENSION));
+                }
+                echo ($ext3 === 'xml') ? 'true' : 'false';
+            ?>
         });
         window.awzAllxlsProfilesEditExportSettings.init();
     });

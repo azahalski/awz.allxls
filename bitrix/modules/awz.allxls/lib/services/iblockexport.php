@@ -16,6 +16,213 @@ use Awz\Allxls\Logger;
  */
 class iblockexport implements ExportBase
 {
+    /** @var array мета свойств инфоблока на процесс: ID => [KEY, TYPE, MULTIPLE] */
+    protected array $propMeta = [];
+
+    /** @var array значения enum свойств на процесс: ID(enum) => текст */
+    protected array $enumCache = [];
+
+    /** @var array мета свойств-привязок: код свойства => LINK_IBLOCK_ID */
+    protected static array $linkedPropsMeta = [];
+
+    /**
+     * Загрузка мета-данных нужных свойств инфоблока (по колонкам выгрузки)
+     * + значений enum для списков (L). «Сырые» значения свойств берутся
+     * из таблицы b_iblock_element_property (только нужные свойства),
+     * конвертация по типу — здесь.
+     *
+     * @param int $iblockId
+     * @param array $select поля выборки (PROPERTY_<КОД|ID>)
+     * @return array map: propId => ['KEY' => PROPERTY_<код>, 'TYPE', 'MULTIPLE']
+     */
+    protected function buildPropMeta(int $iblockId, array $select): array
+    {
+        $this->propMeta = [];
+        $this->enumCache = [];
+        if ($iblockId <= 0 || !Loader::includeModule('iblock')) {
+            return [];
+        }
+        // нужны только PROPERTY_*-поля из выборки
+        $codes = [];
+        foreach ($select as $fieldCode) {
+            if (preg_match('/^PROPERTY_([^.]+)$/', (string)$fieldCode, $m)) {
+                $codes[] = $m[1];
+            }
+        }
+        if (!$codes) {
+            return [];
+        }
+
+        // мета свойств: код/ID → тип, множественность, ключ записи
+        $supported = [
+            \Bitrix\Iblock\PropertyTable::TYPE_STRING, \Bitrix\Iblock\PropertyTable::TYPE_NUMBER,
+            \Bitrix\Iblock\PropertyTable::TYPE_LIST, \Bitrix\Iblock\PropertyTable::CHECKBOX,
+            \Bitrix\Iblock\PropertyTable::LISTBOX, \Bitrix\Iblock\PropertyTable::TYPE_ELEMENT,
+            \Bitrix\Iblock\PropertyTable::TYPE_SECTION, \Bitrix\Iblock\PropertyTable::TYPE_FILE
+        ];
+        $res = \Bitrix\Iblock\PropertyTable::getList([
+            'select' => ['ID', 'CODE', 'PROPERTY_TYPE', 'MULTIPLE'],
+            'filter' => ['=IBLOCK_ID' => $iblockId, '=ACTIVE' => 'Y'],
+        ]);
+        $listPropIds = [];
+        $linkedMeta = [];
+        while ($prop = $res->fetch()) {
+            $codeKey = (string)$prop['CODE'] !== '' ? (string)$prop['CODE'] : (string)$prop['ID'];
+            if (!in_array($codeKey, $codes, true) && !in_array((string)$prop['ID'], $codes, true)) {
+                continue;
+            }
+            if (!in_array($prop['PROPERTY_TYPE'], $supported, true)) {
+                continue;
+            }
+            $this->propMeta[(int)$prop['ID']] = [
+                'KEY' => 'PROPERTY_'.$codeKey,
+                'TYPE' => (string)$prop['PROPERTY_TYPE'],
+                'MULTIPLE' => (string)$prop['MULTIPLE'] === 'Y',
+            ];
+            if ($prop['PROPERTY_TYPE'] === \Bitrix\Iblock\PropertyTable::TYPE_LIST
+                || $prop['PROPERTY_TYPE'] === \Bitrix\Iblock\PropertyTable::LISTBOX) {
+                $listPropIds[] = (int)$prop['ID'];
+            }
+            if ($prop['PROPERTY_TYPE'] === \Bitrix\Iblock\PropertyTable::TYPE_ELEMENT) {
+                $linkedMeta[$codeKey] = (int)($prop['LINK_IBLOCK_ID'] ?? 0);
+            }
+        }
+        if (!$this->propMeta) {
+            return [];
+        }
+
+        // значения enum списков: для L-свойств VALUE в таблице значений — ID enum,
+        // в выводе (как GetProperties) — текст значения
+        if ($listPropIds) {
+            $conn = \Bitrix\Main\Application::getConnection();
+            $in = implode(',', array_map('intval', $listPropIds));
+            $rs = $conn->query(
+                "SELECT ID, IBLOCK_PROPERTY_ID, VALUE FROM b_iblock_property_enum WHERE IBLOCK_PROPERTY_ID IN (".$in.")"
+            );
+            while ($row = $rs->fetch()) {
+                $this->enumCache[(int)$row['ID']] = (string)$row['VALUE'];
+            }
+        }
+        self::$linkedPropsMeta = array_merge(self::$linkedPropsMeta, $linkedMeta);
+        return $this->propMeta;
+    }
+
+    /**
+     * Значения свойств для порции элементов: ОДИН запрос
+     * b_iblock_element_property по ID элементов порции (IN) — без JOIN
+     * в GetList (join на каждое свойство замедлял выборку в разы).
+     * Конвертация по типам: enum списков (L) → текст (как GetProperties),
+     * E/S/G/F — ID, множественные — массив, одиночные — скаляр.
+     *
+     * @param array $rows строки порции (заполняется PROPERTY_<ключ>)
+     */
+    protected function loadBatchProperties(array &$rows): void
+    {
+        if (!$rows || !$this->propMeta) {
+            return;
+        }
+        // инициализация значений (нет значения у элемента → пусто)
+        foreach ($this->propMeta as $meta) {
+            $empty = $meta['MULTIPLE'] ? [] : '';
+            foreach ($rows as $i => $fields) {
+                $rows[$i][$meta['KEY']] = $empty;
+            }
+        }
+        $elementIds = [];
+        foreach ($rows as $fields) {
+            $elementId = (int)($fields['ID'] ?? 0);
+            if ($elementId > 0) $elementIds[] = $elementId;
+        }
+        if (!$elementIds) {
+            return;
+        }
+        $idsIn = implode(',', array_map('intval', array_unique($elementIds)));
+        $propsIn = implode(',', array_map('intval', array_keys($this->propMeta)));
+        $conn = \Bitrix\Main\Application::getConnection();
+        $rs = $conn->query(
+            "SELECT IBLOCK_ELEMENT_ID, IBLOCK_PROPERTY_ID, VALUE FROM b_iblock_element_property"
+            ." WHERE IBLOCK_ELEMENT_ID IN (".$idsIn.") AND IBLOCK_PROPERTY_ID IN (".$propsIn.")"
+        );
+        // индекс строк: ID элемента → индекс в $rows
+        $rowIndex = [];
+        foreach ($rows as $i => $fields) {
+            $rowIndex[(int)($fields['ID'] ?? 0)] = $i;
+        }
+        while ($row = $rs->fetch()) {
+            $elementId = (int)$row['IBLOCK_ELEMENT_ID'];
+            $propId = (int)$row['IBLOCK_PROPERTY_ID'];
+            if (!isset($this->propMeta[$propId], $rowIndex[$elementId])) continue;
+            $meta = $this->propMeta[$propId];
+            $value = $this->resolveEnumValue($meta['TYPE'], (string)$row['VALUE']);
+            if ($value === '') continue;
+            $key = $meta['KEY'];
+            if ($meta['MULTIPLE']) {
+                $rows[$rowIndex[$elementId]][$key][] = $value;
+            } else {
+                $rows[$rowIndex[$elementId]][$key] = $value;
+            }
+        }
+    }
+
+    /**
+     * Текстовые поля (TEXT/LONGTEXT: PREVIEW_TEXT/DETAIL_TEXT и их типы) —
+     * одним запросом ElementTable по ID порции (без DISTINCT в выборке
+     * элементов: DISTINCT с TEXT/BLOB вынуждает MySQL строить дисковую
+     * временную таблицу — запрос на 100 строк десятки секунд).
+     *
+     * @param array $rows строки порции (заполняются текстовые поля)
+     * @param array $fieldCodes коды текстовых полей (PREVIEW_TEXT, ...)
+     */
+    protected function loadBatchTexts(array &$rows, array $fieldCodes): void
+    {
+        if (!$rows || !$fieldCodes) {
+            return;
+        }
+        $ids = [];
+        foreach ($rows as $fields) {
+            $elementId = (int)($fields['ID'] ?? 0);
+            if ($elementId > 0) $ids[] = $elementId;
+        }
+        if (!$ids) {
+            return;
+        }
+        foreach ($fieldCodes as $code) {
+            foreach ($rows as $i => $fields) {
+                $rows[$i][$code] = '';
+            }
+        }
+        $res = \Bitrix\Iblock\ElementTable::getList([
+            'select' => array_values(array_merge(['ID'], $fieldCodes)),
+            'filter' => ['=ID' => array_values(array_unique($ids))],
+        ]);
+        $rowIndex = [];
+        foreach ($rows as $i => $fields) {
+            $rowIndex[(int)($fields['ID'] ?? 0)] = $i;
+        }
+        while ($row = $res->fetch()) {
+            $elementId = (int)($row['ID'] ?? 0);
+            if (!isset($rowIndex[$elementId])) continue;
+            foreach ($fieldCodes as $code) {
+                $rows[$rowIndex[$elementId]][$code] = (string)($row[$code] ?? '');
+            }
+        }
+    }
+
+    /**
+     * Enum-свойства (L): ID значения enum из таблицы значений → текст
+     * (как GetProperties). Остальные типы — без изменений.
+     */
+    protected function resolveEnumValue(string $type, string $value): string
+
+    {
+        if ($value === '') return '';
+        if ($type === \Bitrix\Iblock\PropertyTable::TYPE_LIST
+            || $type === \Bitrix\Iblock\PropertyTable::LISTBOX) {
+            return $this->enumCache[(int)$value] ?? '';
+        }
+        return $value;
+    }
+
     /**
      * @inheritDoc
      */
@@ -56,6 +263,7 @@ class iblockexport implements ExportBase
                 ['ID' => 'PREVIEW_TEXT_TYPE', 'NAME' => 'Тип описания для анонса (text/html)'],
                 ['ID' => 'DETAIL_TEXT', 'NAME' => 'Детальное описание'],
                 ['ID' => 'DETAIL_TEXT_TYPE', 'NAME' => 'Тип детального описания (text/html)'],
+                ['ID' => 'DETAIL_PAGE_URL', 'NAME' => 'Ссылка на детальный элемент'],
                 ['ID' => 'IBLOCK_SECTION', 'NAME' => 'Раздел'],
                 ['ID' => 'IBLOCK_SECTION_PARENT', 'NAME' => 'Родительский раздел'],
                 ['ID' => 'CATEGORY_PATH', 'NAME' => 'Путь разделов из categoryId (category_path)'],
@@ -65,6 +273,7 @@ class iblockexport implements ExportBase
         ];
 
         $props = [];
+        $linkedProps = [];
 
         // Получаем свойства инфоблока через ORM-класс PropertyTable (D7)
         $propertyIterator = \Bitrix\Iblock\PropertyTable::getList([
@@ -91,6 +300,17 @@ class iblockexport implements ExportBase
                 $prop['ORIGINAL_ID'] = $prop['ID'];
                 $prop['ID'] = 'PROPERTY_' . $prop['CODE'];
                 $prop['NAME'] = $prop['PROPERTY_TYPE'].': '.$prop['NAME'] . ' [' . $prop['CODE'] . ']';
+            } else {
+                // символический ключ свойства без кода — ID
+                $prop['ORIGINAL_ID'] = $prop['ID'];
+                $prop['ID'] = 'PROPERTY_' . $prop['ID'];
+                $prop['NAME'] = $prop['PROPERTY_TYPE'].': '.$prop['NAME'] . ' [' . $prop['ID'] . ']';
+            }
+
+            // поля элементов из привязки (тип «Привязка к элементам», E):
+            // PROPERTY_<КОД>.<ПОЛЕ> — значения элементов по ссылке
+            if ($prop['PROPERTY_TYPE'] === \Bitrix\Iblock\PropertyTable::TYPE_ELEMENT) {
+                $linkedProps[] = $prop;
             }
 
             $props[] = $prop;
@@ -99,6 +319,33 @@ class iblockexport implements ExportBase
             $groups[] = [
                 'NAME' => Loc::getMessage('AWZ_ALLXLS_SERVICES_IBLOCKEXPORT_FIELDS_PROPS') ?: 'Свойства',
                 'ITEMS' => $props,
+            ];
+        }
+        if (!empty($linkedProps)) {
+            // поля связанных элементов: PROPERTY_<КОД>.<ПОЛЕ>
+            $linkedFields = [
+                'NAME' => 'Название',
+                'ID' => 'Идентификатор',
+                'XML_ID' => 'Внешний код',
+                'CODE' => 'Символьный код',
+                'SORT' => 'Сортировка',
+                'ACTIVE' => 'Активность',
+                'PREVIEW_PICTURE' => 'Картинка анонса',
+                'DETAIL_PICTURE' => 'Детальная картинка',
+                'DETAIL_PAGE_URL' => 'Ссылка на детальный элемент',
+            ];
+            $linkedItems = [];
+            foreach ($linkedProps as $prop) {
+                foreach ($linkedFields as $field => $fieldTitle) {
+                    $linkedItems[] = [
+                        'ID' => $prop['ID'].'.'.$field,
+                        'NAME' => $prop['NAME'].' → '.$fieldTitle,
+                    ];
+                }
+            }
+            $groups[] = [
+                'NAME' => Loc::getMessage('AWZ_ALLXLS_SERVICES_IBLOCKEXPORT_FIELDS_LINKED') ?: 'Поля связанных элементов',
+                'ITEMS' => $linkedItems,
             ];
         }
 
@@ -262,7 +509,71 @@ class iblockexport implements ExportBase
             }
         }
 
+        // поля связанных элементов (PROPERTY_<КОД>.<ПОЛЕ>): в SQL-выборку
+        // подставляется базовое свойство PROPERTY_<КОД> (сырое значение —
+        // ID связанных элементов); значения полей считаются после выборки
+        foreach ($select as $i => $fieldCode) {
+            if (preg_match('/^PROPERTY_[^.]+\.([A-Za-z0-9_]+)$/', (string)$fieldCode, $m)) {
+                $select[$i] = substr((string)$fieldCode, 0, strpos((string)$fieldCode, '.'));
+                // PAGE_URL связанного элемента строится после выборки —
+                // сырые значения полей привязки и так будут в записи
+            }
+        }
+        $select = array_values(array_unique($select));
+
+        // ссылка на детальный элемент (DETAIL_PAGE_URL): не колонка b_iblock_element —
+        // строится по шаблону инфоблока после выборки; для макросов шаблона
+        // (#CODE#, #XML_ID#, #SECTION_CODE_PATH#...) нужны поля элемента
+        $needDetailUrl = in_array('DETAIL_PAGE_URL', $select, true);
+        if ($needDetailUrl) {
+            $select = array_values(array_diff($select, ['DETAIL_PAGE_URL']));
+            foreach (['CODE', 'XML_ID', 'IBLOCK_SECTION_ID'] as $fieldCode) {
+                if (!in_array($fieldCode, $select, true)) {
+                    $select[] = $fieldCode;
+                }
+            }
+        }
+
+        // мета нужных свойств (PROPERTY_*) + значения enum списков:
+        // сырые значения свойств берутся из b_iblock_element_property
+        $tPropMeta = microtime(true);
+        $this->buildPropMeta((int)$entityId, $select);
+        $this->addTiming('propmeta', $tPropMeta);
+
+        // свойства (все, одиночные и множественные) из select GetList убираем —
+        // LEFT JOIN b_iblock_element_property на каждое свойство заметно
+        // замедляет запрос; значения досчитываются одним запросом по
+        // ID элементов порции (loadBatchProperties)
+        $propKeys = [];
+        foreach ($this->propMeta as $meta) {
+            $propKeys[] = $meta['KEY'];
+        }
+        if ($propKeys) {
+            $select = array_values(array_filter($select, function ($f) use ($propKeys) {
+                return !in_array((string)$f, $propKeys, true);
+            }));
+        }
+
+        // TEXT/LONGTEXT-поля (PREVIEW_TEXT/DETAIL_TEXT и их типы) из select
+        // GetList: SELECT DISTINCT с TEXT/BLOB-колонками вынуждает MySQL
+        // строить дисковую временную таблицу (запрос на 100 строк — десятки
+        // секунд); значения досчитываются одним запросом ElementTable по ID
+        // порции (loadBatchTexts)
+        $textFields = ['PREVIEW_TEXT', 'PREVIEW_TEXT_TYPE', 'DETAIL_TEXT', 'DETAIL_TEXT_TYPE'];
+        $needTexts = array_values(array_intersect($select, $textFields));
+        if ($needTexts) {
+            $select = array_values(array_diff($select, $textFields));
+        }
+
         $rows = [];
+        $this->timings = [];
+        // SQL-трекер старого ядра: в лог попадает точный SQL GetList/запросов
+        // порции со временем выполнения (диагностика медленной выгрузки)
+        global $DB;
+        $prevShowSqlStat = !empty($DB) && !empty($DB->ShowSqlStat);
+        $prevDebugCount = is_object($DB) ? count($DB->arQueryDebug ?? []) : 0;
+        if (is_object($DB)) $DB->ShowSqlStat = true;
+        $tGetList = microtime(true);
         try {
             $res = \CIBlockElement::GetList(
                 ['ID' => 'ASC'],
@@ -272,31 +583,41 @@ class iblockexport implements ExportBase
                 $select
             );
         } catch (\Throwable $e) {
+            if (is_object($DB)) $DB->ShowSqlStat = $prevShowSqlStat;
             Logger::error('iblockexport.getElements: GetList failed', [
                 'error' => $e->getMessage(), 'select' => $select, 'filter' => $filter,
             ]);
             throw $e;
         }
-        while ($ob = $res->GetNextElement()) {
-            $fields = $ob->GetFields();
-            $fields['PREVIEW_PICTURE'] = $fields['PREVIEW_PICTURE'] ? \CFile::GetPath($fields['PREVIEW_PICTURE']) : '';
-            $fields['DETAIL_PICTURE'] = $fields['DETAIL_PICTURE'] ? \CFile::GetPath($fields['DETAIL_PICTURE']) : '';
-            $properties = $ob->GetProperties();
-            foreach($properties as $prop){
-                if($prop['PROPERTY_TYPE'] == 'F'){
-                    if(is_array($prop['VALUE'])){
-                        foreach($prop['VALUE'] as &$v){
-                            $v = $v ? \CFile::GetPath($v) : '';
-                        }
-                        unset($v);
-                    }else{
-                        $prop['VALUE'] = $prop['VALUE'] ? \CFile::GetPath($prop['VALUE']) : '';
-                    }
+        $this->addTiming('getlist', $tGetList);
+        $tRowsLoop = microtime(true);
+        while ($fields = $res->GetNext(false, false)) {
+            // GetNext без htmlspecialchars/text-конвертации — сырые значения
+            // (экранирование выполняет движок выгрузки при записи строки)
+            if (!is_array($fields)) break;
+            // изображения/файлы: в сыром значении — ID файла (b_file);
+            // конкретный формат вывода (путь/ID/имя/внешний код) выбирается
+            // опцией PIC_MODE колонки (шестеренка, Pexport::resolveFileValue);
+            // GetNext может вернуть картинку массивом — приводим к ID
+            foreach (['PREVIEW_PICTURE', 'DETAIL_PICTURE'] as $picField) {
+                if (isset($fields[$picField]) && is_array($fields[$picField])) {
+                    $fields[$picField] = (int)($fields[$picField]['ID'] ?? 0);
                 }
-                $fields['PROPERTY_'.($prop['CODE'] ? $prop['CODE'] : $prop['ID'])] = $prop['VALUE'];
+                $fields[$picField] = $fields[$picField] ? (int)$fields[$picField] : '';
+            }
+            if ($needDetailUrl && !$fields['DETAIL_PAGE_URL']) {
+                // ссылка на детальный элемент по шаблону инфоблока
+                // («URL детальной страницы»: /#SECTION_CODE_PATH#/#ELEMENT_ID#.html);
+                // ReplaceDetailUrl подставляет #ELEMENT_ID#/#CODE#/#XML_ID#/
+                // #SECTION_ID#/#SECTION_CODE#/#SECTION_CODE_PATH#...
+                $fields['DETAIL_PAGE_URL'] = $this->buildDetailPageUrl(
+                    (int)$entityId,
+                    (array)$fields
+                );
             }
             if ($needSections) {
                 $sectionId = (int)($fields['IBLOCK_SECTION_ID'] ?? 0);
+                $tSections = microtime(true);
                 try {
                     // множественность разделов: все разделы элемента
                     // (b_iblock_section_element), основной — первый.
@@ -318,11 +639,56 @@ class iblockexport implements ExportBase
                     $fields['IBLOCK_SECTION_PARENT'] = '';
                     $fields['CATEGORY_PATH'] = '';
                 }
+                $this->addTiming('sections', $tSections);
             }
             $rows[] = $fields;
         }
-        Logger::debug('iblockexport.getElements: done', ['rows' => count($rows)]);
+        $this->addTiming('rows_fetch', $tRowsLoop);
+        // свойства: один запрос по всем элементам порции (без JOIN в GetList)
+        $tProps = microtime(true);
+        $this->loadBatchProperties($rows);
+        $this->addTiming('props', $tProps);
+        // тексты (TEXT/LONGTEXT): одним запросом по ID порции
+        if ($needTexts) {
+            $tTexts = microtime(true);
+            $this->loadBatchTexts($rows, $needTexts);
+            $this->addTiming('texts', $tTexts);
+        }
+        if (is_object($DB)) $DB->ShowSqlStat = $prevShowSqlStat;
+        // SQL-запросы порции с временем (медленный запрос — сразу виден)
+        $sqlQueries = [];
+        if (is_object($DB)) {
+            foreach ((array)($DB->arQueryDebug ?? []) as $qIndex => $q) {
+                if ($qIndex < $prevDebugCount) continue;
+                $qTime = is_callable([$q, 'getTime']) ? $q->getTime() : ($q->time ?? 0);
+                $qSql = is_callable([$q, 'getSql']) ? $q->getSql() : ($q->sql ?? '');
+                $sqlQueries[] = [
+                    'ms' => round((float)$qTime * 1000, 1),
+                    'sql' => mb_substr((string)$qSql, 0, 500),
+                ];
+            }
+            $DB->arQueryDebug = array_slice($DB->arQueryDebug ?? [], 0, $prevDebugCount);
+        }
+        // тайминги выборки (диагностика скорости выгрузки)
+        $timingsMs = [];
+        foreach ($this->timings as $key => $sec) {
+            $timingsMs[$key] = round($sec * 1000, 1);
+        }
+        Logger::debug('iblockexport.getElements: timing', [
+            'iblock' => (int)$entityId, 'rows' => count($rows),
+            'timings_ms' => $timingsMs,
+            'sql' => $sqlQueries,
+        ]);
+        $this->timings = [];
         return $rows;
+    }
+
+    /** @var array тайминги выборки порции (сек накопительно) */
+    protected array $timings = [];
+
+    protected function addTiming(string $key, float $startedAt): void
+    {
+        $this->timings[$key] = ($this->timings[$key] ?? 0) + (microtime(true) - $startedAt);
     }
 
     /** @var array|null кеш разделов инфоблока: ID => [ID, NAME, IBLOCK_SECTION_ID] */
@@ -363,6 +729,62 @@ class iblockexport implements ExportBase
         } catch (\Throwable $e) {
             return self::$elementSectionsCache[$elementId] = [];
         }
+    }
+
+    /**
+     * Ссылка на детальный элемент по шаблону инфоблока («URL детальной
+     * страницы»); шаблон кешируется на процесс. Пустой шаблон → ''.
+     *
+     * @param int $iblockId ID инфоблока
+     * @param array $fields поля элемента (ID, CODE, XML_ID, IBLOCK_SECTION_ID, ...)
+     * @return string
+     */
+    protected function buildDetailPageUrl(int $iblockId, array $fields): string
+    {
+        static $templates = [];
+        static $iblocks = [];
+        if (!isset($templates[$iblockId])) {
+            $iblocks[$iblockId] = \CIBlock::GetArrayByID($iblockId);
+            $templates[$iblockId] = (string)($iblocks[$iblockId]['DETAIL_PAGE_URL'] ?? '');
+        }
+        $template = $templates[$iblockId];
+        if ($template === '') {
+            return '';
+        }
+        $fields['IBLOCK_ID'] = $iblockId;
+        $tUrl = microtime(true);
+        $url = \CIBlock::ReplaceDetailUrl($template, $fields, false, 'E');
+        $this->addTiming('detailurl', $tUrl);
+        return (string)$url;
+    }
+
+    /**
+     * Коды полей-файлов инфоблока (сырое значение — ID файла b_file):
+     * PREVIEW_PICTURE, DETAIL_PICTURE и свойства типа «Файл» (PROPERTY_<CODE>).
+     */
+    public function getFileFields(string $entityId): array
+    {
+        static $cache = [];
+        $iblockId = (int)$entityId;
+        if ($iblockId <= 0 || !Loader::includeModule('iblock')) {
+            return [];
+        }
+        if (isset($cache[$iblockId])) {
+            return $cache[$iblockId];
+        }
+        $fields = ['PREVIEW_PICTURE', 'DETAIL_PICTURE'];
+        $propIterator = \Bitrix\Iblock\PropertyTable::getList([
+            'select' => ['CODE', 'ID'],
+            'filter' => [
+                '=IBLOCK_ID' => $iblockId,
+                '=ACTIVE' => 'Y',
+                '=PROPERTY_TYPE' => 'F',
+            ],
+        ]);
+        while ($prop = $propIterator->fetch()) {
+            $fields[] = 'PROPERTY_'.($prop['CODE'] ? $prop['CODE'] : $prop['ID']);
+        }
+        return $cache[$iblockId] = $fields;
     }
 
     /**
@@ -775,6 +1197,18 @@ class iblockexport implements ExportBase
             ));
         }
 
+        // поля связанных элементов: PROPERTY_<КОД>.<ПОЛЕ> — значения
+        // элементов, указанных в свойстве типа «Привязка к элементам»
+        // (выбор полей — группа «Поля связанных элементов» на шаге 3)
+        if (preg_match('/^PROPERTY_(.+)\.([A-Za-z0-9_]+)$/', $field, $m)) {
+            return $this->extractLinkedElementField(
+                $record['PROPERTY_'.$m[1].'_VALUE'] ?? ($record['PROPERTY_'.$m[1]] ?? ''),
+                $m[1],
+                $m[2],
+                $delimiter
+            );
+        }
+
         if (strpos($field, 'PROPERTY_') === 0) {
             $value = $record[$field.'_VALUE'] ?? ($record[$field] ?? '');
         } else {
@@ -784,6 +1218,47 @@ class iblockexport implements ExportBase
             $value = implode($delimiter, array_map('strval', $value));
         }
         return (string)$value;
+    }
+
+    /**
+     * Значение поля связанного элемента (свойство типа «Привязка к
+     * элементам»): PROPERTY_<КОД>.<ПОЛЕ>, где ПОЛЕ — NAME/ID/XML_ID/CODE/
+     * SORT/ACTIVE/PREVIEW_PICTURE/DETAIL_PICTURE/DETAIL_PAGE_URL.
+     * Элементы привязки загружаются с кешем на процесс; несколько
+     * привязанных элементов — через разделитель колонки.
+     */
+    protected function extractLinkedElementField($ids, string $propCode, string $field, string $delimiter): string
+    {
+        $ids = is_array($ids) ? $ids : (($ids !== '' && $ids !== null) ? [$ids] : []);
+        $ids = array_values(array_filter(array_map('intval', $ids)));
+        if (!$ids || $field === '') return '';
+        static $cache = [];
+        // инфоблок связанного элемента — из мета свойства-привязки;
+        // IBLOCK_ID указывается только в фильтре (не в выборке)
+        $linkIblockId = (int)(self::$linkedPropsMeta[$propCode] ?? 0);
+        $out = [];
+        foreach ($ids as $id) {
+            if (!isset($cache[$id])) {
+                $filter = ['ID' => $id];
+                if ($linkIblockId > 0) $filter['IBLOCK_ID'] = $linkIblockId;
+                $dbRes = \CIBlockElement::GetList(
+                    [],
+                    $filter,
+                    false,
+                    false,
+                    ['ID', 'NAME', 'CODE', 'XML_ID', 'SORT', 'ACTIVE', 'IBLOCK_SECTION_ID', 'PREVIEW_PICTURE', 'DETAIL_PICTURE']
+                );
+                $cache[$id] = is_object($dbRes) ? ($dbRes->Fetch() ?: []) : [];
+            }
+            $linked = $cache[$id];
+            if (!$linked) continue;
+            if ($field === 'DETAIL_PAGE_URL') {
+                $out[] = $this->buildDetailPageUrl($linkIblockId, $linked);
+            } else {
+                $out[] = (string)($linked[$field] ?? '');
+            }
+        }
+        return implode($delimiter, $out);
     }
 
     /**

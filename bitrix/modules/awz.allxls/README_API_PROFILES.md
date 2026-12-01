@@ -1,5 +1,9 @@
 # API профилей модуля `awz.allxls` — описание для ИИ
 
+> Документ описывает профильные экшены (мастер шагов 1–3) и импорт.
+> Экспорт (контроллер `Awz\Allxls\Api\Pexport`: settings/saveSettings/colsettings/
+> saveParams/export/finish) — отдельный документ **README_API_EXPORT.md**.
+
 REST-контроллер `Awz\Allxls\Api\Profiles` (`bitrix/modules/awz.allxls/lib/api/profiles.php`).
 Все вызовы — через `BX.ajax.runAction('awz:allxls.api.profiles.<action>', {data: {...}})`.
 Формат: `awz:allxls.api.<контроллер>.<экшен>`. Префиксы: `Authentication` + `CloseSession`.
@@ -62,13 +66,13 @@ REST-контроллер `Awz\Allxls\Api\Profiles` (`bitrix/modules/awz.allxls/
 | `max_params` | int | 0 | Макс. количество колонок (параметров) из файла импорта в настройках шага 3 (колонки сверх лимита не показываются и не сохраняются; `0` — без ограничения; `SETTINGS.MAX_PARAMS`; `settingsAction` отсекает COLUMNS листов) |
 | `export_filter` | string | `''` | JSON-фильтр выборки элементов для экспорта (только TYPE=export; валидируется как JSON, сохраняется в `SETTINGS.EXPORT_FILTER`; передается в сервис-источник экспорта) |
 
-Экспорт: расширение файла выгрузки — `csv|xlsx|json`; формат хранится в `SETTINGS.EXPORT_FILE_EXT` (для экспорта `.json` проверка `XML_PATHS` не применяется — источник здесь сервис-приёмник).
+Экспорт: расширение файла выгрузки — `csv|xlsx|json|xml`; формат хранится в `SETTINGS.EXPORT_FILE_EXT` (для экспорта `.json` проверка `XML_PATHS` не применяется — источник здесь сервис-приёмник). XML-выгрузка: без шаблона — корень `<items>`, элемент = имя листа, теги — транслит названия колонки; с шаблоном (`SETTINGS.EXPORT_JSON_TEMPLATE`, как у JSON) — макросы `#<ИМЯ ЛИСТА>#` заменяются на теги-элементы строк листа. Опции колонки: `XML_TAG` (имя тега с префиксом `g:availability` или полный шаблон `<g:availability name="###">###</g:availability>`, `###` — значение атрибута/тега), `XML_ATTR_FIELD`/`XML_VALUE_FIELD` (поля значения атрибута/тега), `XML_TEXT_MODE` (`escape` — экранирование по умолчанию | `cdata`).
 
 Значения сохраняются в `SETTINGS` профиля: `FILE_PATH`, `FILE_EXT`, `PROXY`, `CSV_DELIMITER`, `CSV_ENCODING`, `CSV_ENCODING_CUSTOM`, `XML_PATHS`, `FILE_CACHE_LIFETIME`, `MAX_PARAMS`, `EXPORT_FILTER`, `DEST_TYPE`, `IBLOCK_ID`, `ORM_FILE`.
 
 Ответ: `{id, file_path, proxy, csv_delimiter, csv_encoding, csv_encoding_custom, xml_paths, file_cache_lifetime, max_params, external (bool — источник-ссылка), dest_type, iblock_id, orm_file, nextStepUrl (step=3)}` (`file_cache_lifetime` — `null`, если не передан).
 
-Коды ошибок: `NOT_FOUND`, `CRON_RUNNING`, `PROCESS_NOT_DONE`, `FILE_EMPTY`, `FILE_INVALID` (`..` в пути), `FILE_NOT_EXISTS` (импорт, локальный файл), `FILE_EXPORT_INVALID` (экспорт: не `/upload/awz.allxls/` или не csv/xlsx/json), `XML_PATHS_EMPTY` (xml/yml/json-источник без путей; для JSON допустим один сегмент пути, для XML/YML — минимум два), `EXPORT_FILTER_INVALID` (невалидный JSON-фильтр), `DEST_IBLOCK_EMPTY`, `DEST_IBLOCK_NOT_FOUND`, `ORM_FILE_INVALID`, `ORM_FILE_NOT_EXISTS`, `EXCEPTION`.
+Коды ошибок: `NOT_FOUND`, `CRON_RUNNING`, `PROCESS_NOT_DONE`, `FILE_EMPTY`, `FILE_INVALID` (`..` в пути), `FILE_NOT_EXISTS` (импорт, локальный файл), `FILE_EXPORT_INVALID` (экспорт: не `/upload/awz.allxls/` или не csv/xlsx/json/xml), `XML_PATHS_EMPTY` (xml/yml/json-источник без путей; для JSON допустим один сегмент пути, для XML/YML — минимум два), `EXPORT_FILTER_INVALID` (невалидный JSON-фильтр), `DEST_IBLOCK_EMPTY`, `DEST_IBLOCK_NOT_FOUND`, `ORM_FILE_INVALID`, `ORM_FILE_NOT_EXISTS`, `EXCEPTION`.
 
 ### 2.1. `filecachestatus` — статус кеша внешнего источника
 
@@ -569,7 +573,7 @@ ACTION_VALUE = '#COL_PROCESSED_COL2#_#COL_COL3#'
 
 **Завершение** — `awz:allxls.api.pimport.finish` (параметр `id`): принудительно завершает прерванный импорт — помечает `PROCESS.DONE='Y'`, сбрасывает курсор (`SHEET=''`, `ROW=0`), сохраняет статистику в `STATS_VIEW`, удаляет рабочую копию файла. Ответ: `{finished: true}`. Ошибки: `NOT_FOUND`, `CRON_ALIVE_WAIT` (импорт выполняется живым cron-процессом — «подождите 3 минуты»; при мёртвой блокировке блокировка снимается и импорт завершается).
 
-Экспорт: аналогично `awz:allxls.api.pexport.{settings,saveSettings,colsettings,export,finish}`; колонки экспорта `{NAME, FIELD, ACTIVE, TRIM, CASE, DELIMETER, RULES}` (RULES — только transform/skip, движок импорта `MapRules`); файл результата `/upload/awz.allxls/export/profile_<id>.xlsx|.csv|.json` (JSON — потоковая дозапись, шаблон `SETTINGS.EXPORT_JSON_TEMPLATE`, фильтр `SETTINGS.EXPORT_FILTER`), выгрузка идет во временный файл `/upload/tmp/awz.allxls/export/` и копируется по финальному пути при `done`; `finish` возвращает `file_url`. `saveParams` сохраняет `EXPORT_HIT_TIME_LIMIT`/`EXPORT_MAX_EXECUTION_TIME`/`EXPORT_LOG_ERRORS` + `EXPORT_REQUEST_DELAY` (пауза между запросами, сек, применяется JS-ом) + `EXPORT_STEP_BY_STEP` (экспорт по одному элементу, ответ содержит `debug`); JS — `profiles_edit_step4_export.js`.
+Экспорт: аналогично `awz:allxls.api.pexport.{settings,saveSettings,colsettings,export,finish}`; колонки экспорта `{NAME, FIELD, ACTIVE, TRIM, CASE, DELIMETER, RULES}` (RULES — только transform/skip, движок импорта `MapRules`); файл результата `/upload/awz.allxls/export/profile_<id>.xlsx|.csv|.json|.xml` (JSON — потоковая дозапись, шаблон `SETTINGS.EXPORT_JSON_TEMPLATE`, фильтр `SETTINGS.EXPORT_FILTER`; XML — потоковая дозапись `<items>/<item>`, ключи тегов — транслит колонок), выгрузка идет во временный файл `/upload/tmp/awz.allxls/export/` и копируется по финальному пути при `done`; `finish` возвращает `file_url`. `saveParams` сохраняет `EXPORT_HIT_TIME_LIMIT`/`EXPORT_MAX_EXECUTION_TIME`/`EXPORT_LOG_ERRORS` + `EXPORT_REQUEST_DELAY` (пауза между запросами, сек, применяется JS-ом) + `EXPORT_STEP_BY_STEP` (экспорт по одному элементу, ответ содержит `debug`); JS — `profiles_edit_step4_export.js`.
 
 ### 11.1. Веб-хук `awz.bxorm`: методы `awzairun.*`
 

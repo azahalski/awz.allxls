@@ -87,6 +87,24 @@
         "reopened_findings": 0,
         "resolved_since_previous_run": 0
       }
+    },
+    {
+      "run_id": "awz.allxls-1794315824",
+      "created_at": "2026-11-28T21:05:14+00:00",
+      "archive_sha256": null,
+      "scanner_request_id": "awz.allxls-1794315824",
+      "input_summary": "Обнаружено 8 уязвимостей в 7 файлах при анализе 146 целевых файлов модуля awz.allxls. Максимальная severity: medium. Распределение: medium — 4 (Regex Injection в движке правил сопоставления колонок, 3x CSRF на forward-actions с пустыми prefilters), low — 4 (2x Insecure TLS в curl-вызовах, RCE/eval в формулах с частичной защитой, Open Redirect). Все предыдущие находки подтверждены по текущему коду, новых критических изменений, исправляющих уязвимости, в версии 1.0.5 не обнаружено (изменены lib/helper/profileshelper.php — SSL всё ещё отключён; lib/services/iblock.php — unserialize использует allowed_classes=>false, что безопасно).",
+      "summary": {
+        "current_scan_findings": 8,
+        "severity_counts": {
+          "medium": 5,
+          "low": 3
+        },
+        "new_findings": 0,
+        "still_open_findings": 8,
+        "reopened_findings": 0,
+        "resolved_since_previous_run": 0
+      }
     }
   ],
   "findings": [
@@ -799,6 +817,16 @@
             "line": "381-382"
           },
           "status": "accepted_risk"
+        },
+        {
+          "run_id": "awz.allxls-1794315824",
+          "event": "detected_again",
+          "at": "2026-11-28T21:05:14+00:00",
+          "location": {
+            "file": "lib/maprules.php",
+            "line": "381-382"
+          },
+          "status": "accepted_risk"
         }
       ]
     },
@@ -869,6 +897,16 @@
           "run_id": "awz.allxls-1794315824",
           "event": "detected_again",
           "at": "2026-11-11T15:05:32+00:00",
+          "location": {
+            "file": "lib/api/map.php",
+            "line": "36-38"
+          },
+          "status": "accepted_risk"
+        },
+        {
+          "run_id": "awz.allxls-1794315824",
+          "event": "detected_again",
+          "at": "2026-11-28T21:05:14+00:00",
           "location": {
             "file": "lib/api/map.php",
             "line": "36-38"
@@ -949,6 +987,16 @@
             "line": "52-54"
           },
           "status": "accepted_risk"
+        },
+        {
+          "run_id": "awz.allxls-1794315824",
+          "event": "detected_again",
+          "at": "2026-11-28T21:05:14+00:00",
+          "location": {
+            "file": "lib/api/profiles.php",
+            "line": "52-54"
+          },
+          "status": "accepted_risk"
         }
       ]
     },
@@ -1019,6 +1067,16 @@
           "run_id": "awz.allxls-1794315824",
           "event": "detected_again",
           "at": "2026-11-11T15:05:32+00:00",
+          "location": {
+            "file": "lib/api/tech.php",
+            "line": "51-53"
+          },
+          "status": "accepted_risk"
+        },
+        {
+          "run_id": "awz.allxls-1794315824",
+          "event": "detected_again",
+          "at": "2026-11-28T21:05:14+00:00",
           "location": {
             "file": "lib/api/tech.php",
             "line": "51-53"
@@ -1099,6 +1157,16 @@
             "line": "250-251"
           },
           "status": "accepted_risk"
+        },
+        {
+          "run_id": "awz.allxls-1794315824",
+          "event": "detected_again",
+          "at": "2026-11-28T21:05:14+00:00",
+          "location": {
+            "file": "lib/api/tech.php",
+            "line": "250-251"
+          },
+          "status": "accepted_risk"
         }
       ]
     },
@@ -1169,6 +1237,16 @@
           "run_id": "awz.allxls-1794315824",
           "event": "detected_again",
           "at": "2026-11-11T15:05:32+00:00",
+          "location": {
+            "file": "lib/helper/profileshelper.php",
+            "line": "598-599,625-626"
+          },
+          "status": "accepted_risk"
+        },
+        {
+          "run_id": "awz.allxls-1794315824",
+          "event": "detected_again",
+          "at": "2026-11-28T21:05:14+00:00",
           "location": {
             "file": "lib/helper/profileshelper.php",
             "line": "598-599,625-626"
@@ -1249,6 +1327,16 @@
             "line": "646-648"
           },
           "status": "accepted_risk"
+        },
+        {
+          "run_id": "awz.allxls-1794315824",
+          "event": "detected_again",
+          "at": "2026-11-28T21:05:14+00:00",
+          "location": {
+            "file": "lib/maprules.php",
+            "line": "646-648"
+          },
+          "status": "accepted_risk"
         }
       ]
     },
@@ -1319,6 +1407,16 @@
           "run_id": "awz.allxls-1794315824",
           "event": "detected_again",
           "at": "2026-11-11T15:05:32+00:00",
+          "location": {
+            "file": "lib/tables/adminpages/profilesedit.php",
+            "line": "62"
+          },
+          "status": "accepted_risk"
+        },
+        {
+          "run_id": "awz.allxls-1794315824",
+          "event": "detected_again",
+          "at": "2026-11-28T21:05:14+00:00",
           "location": {
             "file": "lib/tables/adminpages/profilesedit.php",
             "line": "62"

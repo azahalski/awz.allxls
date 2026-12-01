@@ -33,7 +33,7 @@ if ($filePath !== '') {
     $info = pathinfo($filePath);
     $fileName = (string)($info['filename'] ?? '');
     $ext = strtolower((string)($info['extension'] ?? ''));
-    $fileExt = ($ext === 'xlsx') ? 'xlsx' : 'csv';
+    $fileExt = in_array($ext, ['xlsx', 'json', 'xml'], true) ? $ext : 'csv';
 }
 
 // инфоблоки, сгруппированные по типам
@@ -158,6 +158,7 @@ if (\Bitrix\Main\Loader::includeModule('highloadblock')) {
                         <button type="button" class="awz-allxls-btn awz-export-ext-btn<?=$fileExt==='csv'?' awz-allxls-btn--primary':' awz-allxls-btn--ghost'?>" data-ext="csv">.csv</button>
                         <button type="button" class="awz-allxls-btn awz-export-ext-btn<?=$fileExt==='xlsx'?' awz-allxls-btn--primary':' awz-allxls-btn--ghost'?>" data-ext="xlsx">.xlsx</button>
                         <button type="button" class="awz-allxls-btn awz-export-ext-btn<?=$fileExt==='json'?' awz-allxls-btn--primary':' awz-allxls-btn--ghost'?>" data-ext="json">.json</button>
+                        <button type="button" class="awz-allxls-btn awz-export-ext-btn<?=$fileExt==='xml'?' awz-allxls-btn--primary':' awz-allxls-btn--ghost'?>" data-ext="xml">.xml</button>
                     </div>
                     <div class="awz-allxls-row__desc"><?=Loc::getMessage('AWZ_ALLXLS_S_PROFILES_EDIT_EXPORT_FILE_NAME_DESC')?></div>
                 </div>

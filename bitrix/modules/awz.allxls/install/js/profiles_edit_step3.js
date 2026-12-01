@@ -1067,11 +1067,11 @@
                                 }),
                                 RULES: (st.RULES || []).map(function (rule) {
                                     var out = {
-                                        TYPE: ['transform', 'skip', 'delete', 'unset', 'entity'].indexOf(rule.TYPE) >= 0 ? rule.TYPE : 'transform',
+                                        TYPE: ['transform', 'skip', 'skipcol', 'delete', 'unset', 'entity'].indexOf(rule.TYPE) >= 0 ? rule.TYPE : 'transform',
                                         AGG: ['AND', 'OR', 'AND_NOT', 'OR_NOT'].indexOf(rule.AGG) >= 0 ? rule.AGG : 'AND',
                                         CONDITIONS: Array.isArray(rule.CONDITIONS) ? rule.CONDITIONS : []
                                     };
-                                    if (out.TYPE !== 'skip' && out.TYPE !== 'delete' && out.TYPE !== 'unset') {
+                                    if (out.TYPE !== 'skip' && out.TYPE !== 'skipcol' && out.TYPE !== 'delete' && out.TYPE !== 'unset') {
                                         out.ACTION = rule.ACTION || 'replace';
                                         out.ACTION_VALUE = rule.ACTION_VALUE || '';
                                         out.ACTION_VALUE2 = rule.ACTION_VALUE2 || '';
