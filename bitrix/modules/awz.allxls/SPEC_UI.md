@@ -1,4 +1,4 @@
-﻿# SPEC — UI (`awz.allxls`)
+# SPEC — UI (`awz.allxls`)
 
 Общая UI-логика мастера ProfilesEdit (шаги 3–4). Экспортный шаг 4 — в `SPEC_EXPORT.md`, импортный шаг 4 и откат — в `SPEC_IMPORT.md`.
 
