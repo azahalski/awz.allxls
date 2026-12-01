@@ -22,5 +22,5 @@ $MESS['AWZ_ALLXLS_API_PROFILES_EXTERNAL_PARAMS'] = 'Укажите модуль-
 $MESS['AWZ_ALLXLS_API_PROFILES_EXTERNAL_NOT_FOUND'] = 'Профиль стороннего модуля не найден (модуль не отдал данные)';
 $MESS['AWZ_ALLXLS_API_PROFILES_CRON_SCHEDULE_INVALID'] = 'Некорректное crontab-расписание (5 полей: мин час день_месяца месяц день_недели)';
 $MESS['AWZ_ALLXLS_API_PROFILES_CRON_SCHEDULE_EMPTY'] = 'Укажите расписание запуска для включения cron-запуска';
-$MESS['AWZ_ALLXLS_API_PROFILES_COPY_NOT_FOUND'] = '������� �� ������';
-$MESS['AWZ_ALLXLS_API_PROFILES_COPY_DENIED'] = '������������ ���� ��� ����������� �������';
+$MESS['AWZ_ALLXLS_API_PROFILES_COPY_NOT_FOUND'] = 'Профиль не найден';
+$MESS['AWZ_ALLXLS_API_PROFILES_COPY_DENIED'] = 'Недостаточно прав для копирования профиля';

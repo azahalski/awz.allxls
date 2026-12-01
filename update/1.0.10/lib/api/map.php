@@ -112,7 +112,7 @@ class Map extends \Bitrix\Main\Engine\Controller {
                 }
             }
 
-            // СЂРµР·РѕР»РІ Р»РёСЃС‚Р°: РєР»РёРµРЅС‚ РїРµСЂРµРґР°С�С‚ РёР�СЏ Р»РёСЃС‚Р°, РІ РЅР°СЃС‚СЂРѕР№РєР°С… РєР»СЋС‡ Р�РѕР¶РµС‚ Р±С‹С‚СЊ SHEET1/SHEET2
+            // резолв листа: клиент передаёт имя листа, в настройках ключ может быть SHEET1/SHEET2
             $sheetsCfg = is_array($profile['SETTINGS']['SHEETS'] ?? null) ? $profile['SETTINGS']['SHEETS'] : [];
             if (!isset($sheetsCfg[$sheet])) {
                 foreach ($sheetsCfg as $sheetKey => $sheetCfg) {
@@ -174,7 +174,7 @@ class Map extends \Bitrix\Main\Engine\Controller {
             <div class="awz-allxls-mapdlg adm-workarea">
 
                 <div class="awz-allxls-mapdlg__row">
-                    <label class="awz-allxls-mapdlg__label">�спользовать для поиска элемента:</label>
+                    <label class="awz-allxls-mapdlg__label">Использовать для поиска элемента:</label>
                     <input type="checkbox" name="MAP_SEARCH_USE"<?=$searchUse?> value="Y">
                     <select name="MAP_SEARCH_MODE" class="awz-allxls-mapdlg__search-mode">
                         <option value="eq"<?=$searchMode === 'eq' ? ' selected' : ''?>>полное совпадение</option>
@@ -210,7 +210,7 @@ class Map extends \Bitrix\Main\Engine\Controller {
                     <div class="awz-allxls-mapdlg__toggles" data-toggle-group="single" data-toggle-target="MAP_CASE">
                         <button type="button" class="awz-allxls-mapdlg__toggle<?=$case === '' ? ' awz-allxls-mapdlg__toggle--active' : ''?>" data-value="">как есть</button>
                         <button type="button" class="awz-allxls-mapdlg__toggle<?=$case === 'lower' ? ' awz-allxls-mapdlg__toggle--active' : ''?>" data-value="lower">нижний</button>
-                        <button type="button" class="awz-allxls-mapdlg__toggle<?=$case === 'upper' ? ' awz-allxls-mapdlg__toggle--active' : ''?>" data-value="upper">ВЕРХН�Й</button>
+                        <button type="button" class="awz-allxls-mapdlg__toggle<?=$case === 'upper' ? ' awz-allxls-mapdlg__toggle--active' : ''?>" data-value="upper">ВЕРХНИЙ</button>
                         <button type="button" class="awz-allxls-mapdlg__toggle<?=$case === 'firstupper' ? ' awz-allxls-mapdlg__toggle--active' : ''?>" data-value="firstupper">Заглавная</button>
                     </div>
                 </div>
@@ -572,7 +572,7 @@ class Map extends \Bitrix\Main\Engine\Controller {
             if ($result->getType() === \Bitrix\Main\EventResult::SUCCESS) {
                 $params = $result->getParameters();
                 if (isset($params['macros']) && is_array($params['macros'])) {
-                    // �спользуем оператор + для сохранения ключей
+                    // Используем оператор + для сохранения ключей
                     $macros = $params['macros'] + $macros;
                 }
             }
@@ -643,7 +643,7 @@ class Map extends \Bitrix\Main\Engine\Controller {
      *  - CondGroup (корень) — набор правил;
      *  - правило (ruleTransform / ruleSkip / ruleEntity) — группа: действие в заголовке
      *    + вложенные условия (множественные, неограниченная вложенность через condGroup);
-     *  - cond — условие (лист), condGroup — вложенная группа условий (�/�Л�).
+     *  - cond — условие (лист), condGroup — вложенная группа условий (И/ИЛИ).
      *
      * @param array $groups группы полей сущности
      * @return array
@@ -652,7 +652,7 @@ class Map extends \Bitrix\Main\Engine\Controller {
     {
         $currentSourceValues = self::getRuleCurrentValues($groups, $columns, $from, $key);
 
-        // визуальная логика �/�Л� для групп условий
+        // визуальная логика И/ИЛИ для групп условий
         $groupVisual = [
             'controls' => ['fLevel', 'notLevel'],
             'values' => [
@@ -662,10 +662,10 @@ class Map extends \Bitrix\Main\Engine\Controller {
                 ['fLevel' => 'OR', 'notLevel' => 'Y'],
             ],
             'logic' => [
-                ['style' => 'condition-logic-and', 'message' => '�'],
-                ['style' => 'condition-logic-or', 'message' => '�Л�'],
-                ['style' => 'condition-logic-and', 'message' => '� НЕ'],
-                ['style' => 'condition-logic-or', 'message' => '�Л� НЕ'],
+                ['style' => 'condition-logic-and', 'message' => 'И'],
+                ['style' => 'condition-logic-or', 'message' => 'ИЛИ'],
+                ['style' => 'condition-logic-and', 'message' => 'И НЕ'],
+                ['style' => 'condition-logic-or', 'message' => 'ИЛИ НЕ'],
             ],
         ];
 
