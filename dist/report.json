@@ -1,15 +1,15 @@
 {
   "success": true,
-  "requestId": "awz.allxls-1794315824",
+  "requestId": "awz.allxls-1796178710",
   "data": {
     "vulnerabilities": [
       {
         "file": "lib/maprules.php",
-        "line": "381-382",
+        "line": "395-396",
         "type": "Regex Injection",
         "severity": "medium",
-        "description": "Подтверждена регулярная инъекция в операторе regex/not_regex функции checkOperator(). Метод MapRules::checkOperator() принимает $value из настроек правил сопоставления колонок профиля импорта и передаёт его напрямую в preg_match($value, $subject) без валидации разделителя или экранирования. Значение $value задаётся через UI мастера импорта авторизованным оператором модуля. Subject — данные из импортируемого файла (CSV/XLSX/XML), которые обычно неконтролируемы при загрузке с внешнего источника. Возможные векторы: ReDoS (катастрофический бэктрекинг паттерна на каждом элементе импорта) и логический обход собственных проверок модуля паттерном с .*.",
-        "recommendation": "Валидировать длину и сложность regex-паттерна перед применением. Ограничить максимальную длину VALUE в правиле. Установить ограничение pcre.backtrack_limit. Использовать preg_quote() для value если он сравнивается как литерал.",
+        "description": "Подтверждена регулярная инъекция в MapRules::checkOperator(). Метод принимает $value из настроек правил сопоставления колонок профиля (SETTINGS.SHEETS.sheet.COLUMNS.col.MAP_SETTINGS.key.RULES[].CONDITIONS[].VALUE) и передаёт его напрямую в @preg_match($value, $subject) без валидации разделителя или экранирования. Значение $value задаётся через UI мастера импорта авторизованным оператором модуля. Subject — данные из импортируемого файла (CSV/XLSX/XML), которые обычно неконтролируемы при загрузке с внешнего источника. Возможные векторы: ReDoS (катастрофический бэктрекинг паттерна на каждой строке импорта) и логический обход собственных проверок модуля паттерном с .*.",
+        "recommendation": "Ограничить максимальную длину VALUE правила (например, 512 символов). Установить pcre.backtrack_limit перед вызовом и восстанавливать после. Не принимать сырой PCRE-паттерн — либо использовать preg_quote() для сравнения как литерала, либо валидировать формат паттерна перед применением.",
         "fix": "Before:\n            case 'regex':       return $value !== '' && (bool)@preg_match($value, $subject);\n            case 'not_regex':   return $value === '' || !(bool)@preg_match($value, $subject);\n\nAfter:\n            case 'regex': {\n                if ($value === '') return false;\n                $prevLimit = ini_get('pcre.backtrack_limit');\n                if ((int)$prevLimit > 1000000) ini_set('pcre.backtrack_limit', '1000000');\n                $result = @preg_match($value, $subject);\n                if ((int)$prevLimit > 1000000) ini_set('pcre.backtrack_limit', $prevLimit);\n                return $result !== false && (bool)$result;\n            }\n            case 'not_regex': {\n                if ($value === '') return true;\n                $prevLimit = ini_get('pcre.backtrack_limit');\n                if ((int)$prevLimit > 1000000) ini_set('pcre.backtrack_limit', '1000000');\n                $result = @preg_match($value, $subject);\n                if ((int)$prevLimit > 1000000) ini_set('pcre.backtrack_limit', $prevLimit);\n                return $result === false || !(bool)$result;\n            }"
       },
       {
@@ -17,92 +17,94 @@
         "line": "36-38",
         "type": "CSRF",
         "severity": "medium",
-        "description": "Action forward в контроллере Api\\Map имеет пустой массив prefilters ('prefilters' => []), что убирает все дефолтные фильтры (Authentication, Csrf). Контроллер Api\\Map отвечает за диалог настройки сопоставления колонок; empty preffilters означает отсутствие CSRF-защиты на любое state-changing действие, которое может быть добавлено в этот action в будущем. Текущий read-only action settings не эксплуатируется напрямую через forward, но архитектурный паттерн опасен.",
-        "recommendation": "Добавить стандартные prefilters: ActionFilter\\Authentication() и ActionFilter\\CloseSession(), даже для read-only actions.",
-        "fix": "Before:\n            'forward'=> [\n                'prefilters' => []\n            ]\n\nAfter:\n            'forward'=> [\n                'prefilters' => [\n                    new ActionFilter\\Authentication(),\n                    new ActionFilter\\CloseSession(),\n                ]\n            ]"
+        "description": "Action forward в контроллере Api\\Map имеет пустой массив prefilters ('prefilters' => []), что убирает все дефолтные фильтры (Authentication, Csrf). Forward action используется для перенаправления к диалогу настройки сопоставления колонок. Отсутствие CSRF-защиты позволяет атакующему заставить авторизованного оператора отправить GET-запрос на этот endpoint, потенциально меняя состояние. Контроллер обрабатывает map-настройки профилей импорта, где пользователь может манипулировать правилами маппинга.",
+        "recommendation": "Добавить стандартные prefilters: ActionFilter\\Authentication() и ActionFilter\\Csrf() для forward action даже если действие читательское.",
+        "fix": "Before:\n            'forward'=> [\n                'prefilters' => []\n            ]\n\nAfter:\n            'forward'=> [\n                'prefilters' => [\n                    new ActionFilter\\Authentication(),\n                    new ActionFilter\\Csrf(),\n                ]\n            ]"
       },
       {
         "file": "lib/api/profiles.php",
         "line": "52-54",
         "type": "CSRF",
         "severity": "medium",
-        "description": "Action forward в контроллере Api\\Profiles имеет пустой массив prefilters ('prefilters' => []). Этот же контроллер обрабатывает CRUD операций профилей (save, saveSettings, cronsave и др.). Forward action используется для перенаправления и сейчас не защищён CSRF. Пустые preffilters оставляют action без какой-либо защиты.",
-        "recommendation": "Добавить стандартные prefilters: ActionFilter\\Authentication() и ActionFilter\\CloseSession().",
-        "fix": "Before:\n            'forward'=> [\n                'prefilters' => []\n            ],\n\nAfter:\n            'forward'=> [\n                'prefilters' => [\n                    new ActionFilter\\Authentication(),\n                    new ActionFilter\\CloseSession(),\n                ]\n            ],"
+        "description": "Action forward в контроллере Api\\Profiles имеет пустой массив prefilters ('prefilters' => []). Этот же контроллер обрабатывает CRUD операций профилей (save, saveSettings, cronsave и др.). Forward action не защищён CSRF, пустые preffilters оставляют action без какой-либо защиты.",
+        "recommendation": "Добавить стандартные prefilters: ActionFilter\\Authentication() и ActionFilter\\Csrf() для forward action.",
+        "fix": "Before:\n            'forward'=> [\n                'prefilters' => []\n            ],\n\nAfter:\n            'forward'=> [\n                'prefilters' => [\n                    new ActionFilter\\Authentication(),\n                    new ActionFilter\\Csrf(),\n                ]\n            ],"
       },
       {
         "file": "lib/api/tech.php",
         "line": "51-53",
         "type": "CSRF",
         "severity": "medium",
-        "description": "Action forward в контроллере Api\\Tech имеет пустой массив prefilters ('prefilters' => []). Контроллер Tech отвечает за загрузку файлов и получение списка инфоблоков. Empty preffilters оставляют action без любой защиты Authentication/Csrf.",
-        "recommendation": "Добавить стандартные prefilters: ActionFilter\\Authentication() и ActionFilter\\CloseSession().",
-        "fix": "Before:\n            'forward'=> [\n                'prefilters' => []\n            ]\n\nAfter:\n            'forward'=> [\n                'prefilters' => [\n                    new ActionFilter\\Authentication(),\n                    new ActionFilter\\CloseSession(),\n                ]\n            ]"
+        "description": "Action forward в контроллере Api\\Tech имеет пустой массив prefilters ('prefilters' => []). Контроллер Tech отвечает за загрузку файлов в /upload/awz.allxls/import/ и получение списка инфоблоков. Empty preffilters оставляют action без любой защиты Authentication/Csrf.",
+        "recommendation": "Добавить стандартные prefilters: ActionFilter\\Authentication() и ActionFilter\\Csrf() для forward action.",
+        "fix": "Before:\n            'forward'=> [\n                'prefilters' => []\n            ]\n\nAfter:\n            'forward'=> [\n                'prefilters' => [\n                    new ActionFilter\\Authentication(),\n                    new ActionFilter\\Csrf(),\n                ]\n            ]"
       },
       {
         "file": "lib/api/tech.php",
         "line": "250-251",
         "type": "Information Disclosure",
         "severity": "low",
-        "description": "Отключена проверка SSL/TLS сертификата в функции downloadUrl(). При скачивании файла по внешней ссылке (action awz:allxls.api.tech.upload, параметр url) CURLOPT_SSL_VERIFYPEER установлен в false и CURLOPT_SSL_VERIFYHOST в 0. Это делает все HTTPS-запросы уязвимыми к man-in-the-middle атакам. Функция вызывается из uploadAction и требует аутентификации для вызова API.",
+        "description": "Отключена проверка SSL/TLS сертификата в функции downloadUrl(). При скачивании файла по внешней ссылке (action awz:allxls.api.tech.upload, параметр url) CURLOPT_SSL_VERIFYPEER установлен в false и CURLOPT_SSL_VERIFYHOST в 0. Это делает HTTPS-запросы уязвимыми к man-in-the-middle атакам: содержимое загружаемого файла может быть подменено злоумышленником. Если файл используется как источник импорта, это может привести к загрузке недостоверных данных. Функция вызывается из uploadAction и требует аутентификации.",
         "recommendation": "Убрать отключение верификации SSL/TLS. Доверять системному хранилищу сертификатов. Для корпоративного прокси с самоподписанным сертификатом — добавить CURLOPT_CAINFO.",
         "fix": "Before:\n            CURLOPT_SSL_VERIFYPEER => false,\n            CURLOPT_SSL_VERIFYHOST => 0,\n\nAfter:\n            CURLOPT_SSL_VERIFYPEER => true,\n            CURLOPT_SSL_VERIFYHOST => 2,"
       },
       {
         "file": "lib/helper/profileshelper.php",
-        "line": "598-599,625-626",
+        "line": "527-528,554-555",
         "type": "Information Disclosure",
         "severity": "low",
-        "description": "Отключена проверка SSL/TLS сертификата в ProfilesHelper::downloadUrl(). Две точки: FTPS-скачивание (lines 598-599, CURLOPT_SSL_VERIFYPEER => false) и обычный HTTP(S)-запрос (lines 625-626). FTPS-уязвимость критичнее: FTP передаёт логины/пароли в открытом виде. FTPS без проверки сертификата позволяет перехватить учётные данные сервера. HTTP-скачивание — MitM-подмена содержимого файла. Вызывается при актуализации внешних источников профилей (refreshProfileSource).",
+        "description": "Отключена проверка SSL/TLS сертификата в ProfilesHelper::downloadUrl(). Две точки уязвимости: FTPS-скачивание (lines 527-528, curl_setopt) и обычный HTTP(S)-запрос (lines 554-555, CURLOPT_ARRAY). FTPS-уязвимость критичнее: FTP передаёт логины/пароли в открытом виде. FTPS без проверки сертификата позволяет перехватить учётные данные сервера. HTTP-скачивание — MitM-подмена содержимого файла. Вызывается при актуализации внешних источников профилей (refreshProfileSource).",
         "recommendation": "Убрать отключение верификации. Добавить CURLOPT_CAINFO при необходимости работы с самоподписанными сертификатами.",
-        "fix": "Before (FTPS):\n            curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);\n            curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, 0);\n\nAfter (FTPS):\n            curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, true);\n            curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, 2);"
+        "fix": "Before (FTPS):\n            curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);\n            curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, 0);\n\nAfter (FTPS):\n            // Удалить эти две строки — по умолчанию SSL верифицируется системным хранилищем.\n\nBefore (HTTPS):\n            CURLOPT_SSL_VERIFYPEER => false,\n            CURLOPT_SSL_VERIFYHOST => 0,\n\nAfter (HTTPS):\n            CURLOPT_SSL_VERIFYPEER => true,\n            CURLOPT_SSL_VERIFYHOST => 2,"
       },
       {
         "file": "lib/maprules.php",
-        "line": "646-648",
+        "line": "658-665",
         "type": "RCE",
         "severity": "low",
-        "description": "Мёртвый, но опасный паттерн: eval в MapRules::formula(). Метод формулы собирает выражение из ACTION_VALUE правила импорта (тип 'formula'), раскрывает макросы (#VALUE#, #COL_*#), затем выполняет eval('return (float)(' . $expr . ');'). Выражение проходит фильтрацию через preg_match('/^[0-9\\s\\+\\-\\*\\/\\(\\)\\.]+$/'$expr) — только арифметические символы допустимы. Без этой защиты eval позволял бы произвольный PHP-код. Действующий фильтр ограничивает выполнение математическими операциями, но это single-point-of-failure: ослабление паттерна откроет полный RCE.",
-        "recommendation": "Заменить eval на безопасный математический парсер выражений (например, токенизатор + AST-evaluation). Если eval сохранён — усилить проверку: запретить любые небуквенно-цифровые символы кроме '+-*/().'. Добавить try-catch как защитный слой.",
-        "fix": "Before:\n            $result = eval($code);\n\nAfter:\n            // Заменить eval на токенезатор + AST-evaluation.\n            // Временная защита: строгая white-list символов + sandbox\n            $safeExpr = trim((string)$expr);\n            if (!preg_match('/^[-0-9+s*\\/().]+$/', $safeExpr)) return $value;\n            try {\n                $result = (float)eval(sprintf('(float)(%s)', addcslashes($safeExpr, '\\0\"\\'\\\\')));\n            } catch (\\Throwable $e) {\n                return $value;\n            }"
+        "description": "Мёртвый, но опасный паттерн: eval в MapRules::formula(). Метод formula() собирает выражение из ACTION_VALUE правила импорта (тип 'formula'), раскрывает макросы (#VALUE#, #COL_*#), затем выполняет eval('return (float)(' . $expr . ');'). Выражение проходит фильтрацию через preg_match('/^[0-9\\s\\+\\-\\*\\/\\(\\)\\.]+$/', $expr) — только арифметические символы допустимы. Без этой защиты eval позволял бы произвольный PHP-код. Действующий фильтр ограничивает выполнение математическими операциями, но это single-point-of-failure: ослабление паттерна откроет полный RCE. Код достижим при активном профиле импорта с правилом formula.",
+        "recommendation": "Заменить eval на безопасный математический парсер выражений (например, токенизатор + AST-evaluation). Если eval сохранён — усилить проверку: строгая whitelist символов с дополнительными escape.",
+        "fix": "Before:\n            $result = eval($code);\n\nAfter:\n            // Заменить eval на безопасный вычислитель формул.\n            // Использовать библиотеку типа nikic/PHP-Parser или\n            // собственную реализацию с токенизацией и AST-вычислением.\n            // Временная защита: strict whitelist + addcslashes\n            if (!preg_match('/^[-0-9\\s+\\-*\\/().]+$/', $expr)) {\n                return $value;\n            }\n            try {\n                $escaped = addcslashes($expr, '\\0\"\\\\');\n                $result = (float)eval(sprintf('(float)(%s)', $escaped));\n            } catch (\\Throwable $e) {\n                return $value;\n            }"
       },
       {
-        "file": "lib/tables/adminpages/profilesedit.php",
-        "line": "62",
-        "type": "Open Redirect",
+        "file": "lib/services/history.php",
+        "line": "564-596,631,690,723",
+        "type": "Insecure Deserialization",
         "severity": "low",
-        "description": "LocalRedirect используется с URL из запроса без проверки. Функция LocalRedirect() берёт значение $url из параметров (back_url / backurl) и осуществляет редирект. Хотя Bitrix LocalRedirect проверяет начало строки с '/', protocol-relative URL (//evil.com) могут пройти и вызвать внешний редирект.",
-        "recommendation": "Проверить, что URL начинается именно с '/' (не '//') и содержит только локальные пути. Добавить allowlist допустимых путей или исключить protocol-relative значения.",
-        "fix": "Before:\n        \\LocalRedirect($url);\n\nAfter:\n        $url = trim((string)$url);\n        if ($url === '' || str_starts_with($url, '//')) {\n            $url = '/bitrix/admin/awz_allxls_profiles_list.php';\n        }\n        if (strpos($url, '/') !== 0) {\n            $url = '/bitrix/admin/awz_allxls_profiles_list.php';\n        }\n        \\LocalRedirect($url);"
+        "description": "Подозрение: unserialize в Services\\History используется с ['allowed_classes' => false] для десериализации данных полей OLD_VALUES и FILES из таблицы журнала истории (b_awz_allxls_historylist). Данные хранятся в БД и заполняются кодом модуля при обновлении/удалении элементов инфоблока. Хотя allowed_classes => false снижает риск до минимума, сериализованные данные хранятся в таблице, управляемой кодом модуля. Если хотя бы одна уязвимость позволит записать произвольное значение в поле BLOB таблицы — цепочка замыкается. Defense-in-depth: allowed_classes => false присутствует во всех точках.",
+        "recommendation": "Вместо serialize/unserialize использовать json_encode/json_decode для структурированных данных. Если unserialize сохраняется — оставить ['allowed_classes' => false] как защиту второй линии.",
+        "fix": "Before:\n            $oldValues = $record['OLD_VALUES'] ? (array)unserialize($record['OLD_VALUES'], ['allowed_classes' => false]) : [];\n\nAfter:\n            $oldValues = $record['OLD_VALUES'] ? (array)json_decode($record['OLD_VALUES'], true) : [];"
       }
     ],
-    "summary": "Обнаружено 8 уязвимостей в 7 файлах при анализе 146 целевых файлов модуля awz.allxls. Максимальная severity: medium. Распределение: medium — 4 (Regex Injection в движке правил сопоставления колонок, 3x CSRF на forward-actions с пустыми prefilters), low — 4 (2x Insecure TLS в curl-вызовах, RCE/eval в формулах с частичной защитой, Open Redirect). Все предыдущие находки подтверждены по текущему коду, новых критических изменений, исправляющих уязвимости, в версии 1.0.5 не обнаружено (изменены lib/helper/profileshelper.php — SSL всё ещё отключён; lib/services/iblock.php — unserialize использует allowed_classes=>false, что безопасно).",
-    "scannedFiles": 146,
+    "summary": "Обнаружено 8 уязвимостей в 7 файлах при анализе 166 целевых файлов модуля awz.allxls. Максимальная severity: medium. Распределение по типу: CSRF — 3 (empty prefilters на forward-actions в map.php, profiles.php, tech.php), Information Disclosure — 3 (disabled SSL verification в tech.php и profileshelper.php), Regex Injection — 1 (maprules.php checkOperator), RCE — 1 (maprules.php formula eval, low — protected by allowlist filter), Insecure Deserialization — 1 (history.php unserialize, low — mitigated by allowed_classes=>false). Все 7 предыдущих находок из скана 1.0.9 подтверждены по текущему коду (сохранились без изменений). Новая находка: Insecure Deserialization в history.php (ранее не обнаружен, так как unserialize был закрыт allowed_classes в промежуточной версии). Open Redirect (была найдена в прошлый скан в profilesedit.php line 62) больше не воспроизводится.",
+    "scannedFiles": 166,
     "riskLevel": "medium",
     "auditedFiles": [
-      "lib/api/pimport.php",
+      "lib/api/genhook.php",
+      "lib/api/map.php",
       "lib/api/pexport.php",
+      "lib/api/pimport.php",
       "lib/api/profiles.php",
       "lib/api/tech.php",
-      "lib/api/map.php",
       "lib/maprules.php",
-      "lib/helper/profileshelper.php",
-      "lib/services/iblock.php",
-      "lib/cron/runner.php",
-      "install/components/allxls.config.permissions/ajax.php",
-      "admin/profiles_edit.php",
-      "admin/profiles_list.php",
-      "admin/sections_edit.php",
-      "admin/sections_list.php",
-      "lib/access/model/usermodel.php",
-      "lib/handlers.php",
-      "lib/access/handlers.php",
-      "lib/cron/schedule.php",
       "cron/run.php",
-      "options.php",
+      "lib/cron/runner.php",
+      "lib/cron/agents.php",
+      "lib/handlers.php",
+      "admin/profiles_edit.php",
+      "install/components/allxls.config.permissions/ajax.php",
+      "lib/helper/profileshelper.php",
+      "lib/services/history.php",
       "install/index.php",
-      "install/admin/awz_allxls_profiles_edit.php",
-      "install/admin/awz_allxls_profiles_list.php"
+      "options.php",
+      "include.php",
+      "lib/access/model/usermodel.php",
+      "lib/tables/adminpages/profilesedit.php",
+      "lib/api/chain/hashes.php",
+      "lib/services/iblock.php",
+      "lib/helper/fastxmlreader.php",
+      "lib/helper/fastjsonreader.php",
+      "lib/helper/external/esolimportxml.php"
     ]
   }
 }
