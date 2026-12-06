@@ -322,7 +322,8 @@ use Bitrix\Main\Localization\Loc;
                 <div style="font-size:13px;margin-top:4px;">
                     2. Для этого профиля ниже можно задать свой режим хранения записей
                     (срок в днях или только последние запуски); значения сохраняются
-                    кнопкой «Сохранить параметры» в блоке опций выше.
+                    кнопкой «Сохранить» ниже или кнопкой «Сохранить настройки»
+                    в карточке запуска выше.
                 </div>
             </div>
             <?php // пер-профильное хранение журнала (настройки сохраняются кнопкой «Сохранить параметры») ?>
@@ -354,11 +355,37 @@ use Bitrix\Main\Localization\Loc;
                         <span style="opacity:.6;">(0 — не удалять)</span>
                     </div>
                 </div>
+                <div style="margin-top:14px;">
+                    <button type="button" class="awz-allxls-btn awz-allxls-btn--primary" id="awz_allxls_rollback_save">
+                        <?=htmlspecialcharsbx(Loc::getMessage('AWZ_ALLXLS_S_PROFILES_EDIT_STEP4_SAVE'))?>
+                    </button>
+                </div>
             </div>
             <div id="awz_allxls_rollback_runs"></div>
             <div id="awz_allxls_rollback_progress" style="margin-top:10px;font-size:13px;"></div>
         </div>
     </div>
+    <script>
+    (function () {
+        var saveBtn = document.getElementById('awz_allxls_rollback_save');
+        if (!saveBtn) return;
+        saveBtn.addEventListener('click', function (e) {
+            e.preventDefault();
+            var proc = window.awzAllxlsProfilesEditProcess;
+            if (proc && typeof proc.saveSettings === 'function') {
+                // тот же обработчик, что и «Сохранить настройки» карточки запуска:
+                // saveParams сохраняет и history_mode/history_days/history_runs
+                proc.saveSettings();
+                var status = document.getElementById('awz_allxls_rollback_progress');
+                if (status) {
+                    status.textContent = (BX.message('AWZ_ALLXLS_S_PROFILES_EDIT_STEP4_SAVED') || 'Сохранено');
+                    setTimeout(function () { status.textContent = ''; }, 4000);
+                }
+            }
+            return false;
+        });
+    })();
+    </script>
     <script>
     (function () {
         'use strict';

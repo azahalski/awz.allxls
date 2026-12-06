@@ -99,7 +99,7 @@ class RunHitTable extends DataManager
     }
 
     /**
-     * Ленивое создание таблицы.
+     * Проверка доступности таблицы (создается инсталлятором, install.sql).
      */
     public static function ensureTable(): bool
     {
@@ -107,34 +107,12 @@ class RunHitTable extends DataManager
             return self::$tableReady;
         }
         self::$tableReady = false;
-        $connection = \Bitrix\Main\Application::getConnection();
-        $type = $connection->getType();
-        $sqlFile = null;
-        if ($type === 'pgsql') {
-            $sqlFile = __DIR__ . '/../../install/db/pgsql/runs_hits.sql';
-        } elseif ($type === 'mysql') {
-            $sqlFile = __DIR__ . '/../../install/db/mysql/runs_hits.sql';
-        }
-        if (!$sqlFile || !file_exists($sqlFile)) {
-            return false;
-        }
         try {
-            $sql = file_get_contents($sqlFile);
-            foreach (preg_split('~;\s*\n~', $sql) as $stmt) {
-                $stmt = trim($stmt);
-                if ($stmt !== '') {
-                    $connection->queryExecute($stmt);
-                }
-            }
+            \Bitrix\Main\Application::getConnection()
+                ->queryScalar("SELECT COUNT(*) FROM " . static::getTableName());
             self::$tableReady = true;
         } catch (\Throwable $e) {
-            try {
-                // таблица могла быть создана параллельным процессом
-                $connection->queryScalar("SELECT COUNT(*) FROM " . static::getTableName());
-                self::$tableReady = true;
-            } catch (\Throwable $e2) {
-                self::$tableReady = false;
-            }
+            self::$tableReady = false;
         }
         return self::$tableReady;
     }
@@ -150,6 +128,12 @@ class RunHitTable extends DataManager
     {
         $res = ['id' => 0, 'hit_num' => 0];
         if (!self::ensureTable() || $runId <= 0 || $profileId <= 0) {
+            Logger::debug('RunHitTable::logHitStart: запись шага пропущена', [
+                'run_id' => $runId,
+                'profile_id' => $profileId,
+                'type' => $type,
+                'table_ready' => self::$tableReady,
+            ]);
             return $res;
         }
         try {
@@ -171,6 +155,13 @@ class RunHitTable extends DataManager
             if ($result->isSuccess()) {
                 $res['id'] = (int)$result->getId();
             }
+            Logger::debug('RunHitTable::logHitStart: старт шага', [
+                'id' => $res['id'],
+                'run_id' => $runId,
+                'profile_id' => $profileId,
+                'hit_num' => $res['hit_num'],
+                'errors' => $result->isSuccess() ? [] : $result->getErrorMessages(),
+            ]);
         } catch (\Throwable $e) {
             Logger::warning('RunHitTable: не удалось записать старт шага', ['error' => $e->getMessage()]);
         }
@@ -195,6 +186,10 @@ class RunHitTable extends DataManager
         string $message = ''
     ): void {
         if ($id <= 0) {
+            Logger::debug('RunHitTable::logHitEnd: нет записи шага (id=0)', [
+                'percent' => $percent,
+                'processed' => $processed,
+            ]);
             return;
         }
         try {

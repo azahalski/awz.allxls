@@ -321,10 +321,22 @@ class Handlers
     {
         try {
             // фиксируем факт сброса: так видно, какие элементы были
-            // изменены/удалены внешним кодом и попадут в повторный импорт
-            Logger::info(
+            // изменены/удалены внешним кодом и попадут в повторный импорт;
+            // src — первый кадр стека вне Handlers (кто вызвал обновление):
+            // если импорт обновляет элемент вне withImportFlag, по src это видно
+            $src = '';
+            foreach (debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS, 10) as $frame) {
+                $cls = (string)($frame['class'] ?? '');
+                if ($cls === '' || $cls === self::class) {
+                    continue;
+                }
+                $src = $cls . '::' . ($frame['function'] ?? '')
+                    . ' (' . basename((string)($frame['file'] ?? '')) . ':' . ($frame['line'] ?? 0) . ')';
+                break;
+            }
+            Logger::debug(
                 'Хеши элемента сброшены (внешнее изменение/удаление)',
-                ['element_id' => $elementId, 'entity_id' => $entityId]
+                ['element_id' => $elementId, 'entity_id' => $entityId, 'src' => $src]
             );
             ProfilesHashesTable::clearElementHashes($elementId, $entityId);
         } catch (\Throwable $e) {

@@ -91,8 +91,7 @@ class HistoryTable extends DataManager
     }
 
     /**
-     * Ленивое создание таблицы (для установок, где install.sql
-     * не выполнялся после добавления журнала).
+     * Проверка доступности таблицы (создается инсталлятором, install.sql).
      */
     public static function ensureTable(): bool
     {
@@ -100,36 +99,12 @@ class HistoryTable extends DataManager
             return self::$tableReady;
         }
         self::$tableReady = false;
-        $connection = \Bitrix\Main\Application::getConnection();
-        $type = $connection->getType();
-        $sqlFile = null;
-        if ($type === 'pgsql') {
-            $sqlFile = __DIR__ . '/../../install/db/pgsql/history.sql';
-        } elseif ($type === 'mysql') {
-            $sqlFile = __DIR__ . '/../../install/db/mysql/history.sql';
-        }
-        if (!$sqlFile || !file_exists($sqlFile)) {
-            return false;
-        }
         try {
-            $sql = file_get_contents($sqlFile);
-            // pgsql-файл содержит несколько операторов (индексы отдельными
-            // запросами); mysql-файл — один CREATE TABLE
-            foreach (preg_split('~;\s*\n~', $sql) as $stmt) {
-                $stmt = trim($stmt);
-                if ($stmt !== '') {
-                    $connection->queryExecute($stmt);
-                }
-            }
+            \Bitrix\Main\Application::getConnection()
+                ->queryScalar("SELECT COUNT(*) FROM " . static::getTableName());
             self::$tableReady = true;
         } catch (\Throwable $e) {
-            try {
-                // таблица могла быть создана параллельным процессом
-                $connection->queryScalar("SELECT COUNT(*) FROM " . static::getTableName());
-                self::$tableReady = true;
-            } catch (\Throwable $e2) {
-                self::$tableReady = false;
-            }
+            self::$tableReady = false;
         }
         if (self::$tableReady) {
             self::ensureRunIdColumn();

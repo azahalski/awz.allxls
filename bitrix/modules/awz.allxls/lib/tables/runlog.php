@@ -118,8 +118,7 @@ class RunLogTable extends DataManager
     }
 
     /**
-     * Ленивое создание таблицы (для установок, где install.sql
-     * не выполнялся после добавления журнала).
+     * Проверка доступности таблицы (создается инсталлятором, install.sql).
      */
     public static function ensureTable(): bool
     {
@@ -127,34 +126,12 @@ class RunLogTable extends DataManager
             return self::$tableReady;
         }
         self::$tableReady = false;
-        $connection = \Bitrix\Main\Application::getConnection();
-        $type = $connection->getType();
-        $sqlFile = null;
-        if ($type === 'pgsql') {
-            $sqlFile = __DIR__ . '/../../install/db/pgsql/runs.sql';
-        } elseif ($type === 'mysql') {
-            $sqlFile = __DIR__ . '/../../install/db/mysql/runs.sql';
-        }
-        if (!$sqlFile || !file_exists($sqlFile)) {
-            return false;
-        }
         try {
-            $sql = file_get_contents($sqlFile);
-            foreach (preg_split('~;\s*\n~', $sql) as $stmt) {
-                $stmt = trim($stmt);
-                if ($stmt !== '') {
-                    $connection->queryExecute($stmt);
-                }
-            }
+            \Bitrix\Main\Application::getConnection()
+                ->queryScalar("SELECT COUNT(*) FROM " . static::getTableName());
             self::$tableReady = true;
         } catch (\Throwable $e) {
-            try {
-                // таблица могла быть создана параллельным процессом
-                $connection->queryScalar("SELECT COUNT(*) FROM " . static::getTableName());
-                self::$tableReady = true;
-            } catch (\Throwable $e2) {
-                self::$tableReady = false;
-            }
+            self::$tableReady = false;
         }
         return self::$tableReady;
     }
@@ -170,6 +147,12 @@ class RunLogTable extends DataManager
     public static function logStart(int $profileId, string $type, string $source, ?string $status = null): int
     {
         if (!self::ensureTable() || $profileId <= 0) {
+            Logger::debug('RunLogTable::logStart: запись старта пропущена', [
+                'profile_id' => $profileId,
+                'type' => $type,
+                'source' => $source,
+                'table_ready' => self::$tableReady,
+            ]);
             return 0;
         }
         try {
@@ -183,7 +166,15 @@ class RunLogTable extends DataManager
                 'SOURCE' => mb_substr($source, 0, 10),
                 'DATE_START' => new DateTime(),
             ]);
-            return $result->isSuccess() ? (int)$result->getId() : 0;
+            $id = $result->isSuccess() ? (int)$result->getId() : 0;
+            Logger::debug('RunLogTable::logStart: старт прогона', [
+                'id' => $id,
+                'profile_id' => $profileId,
+                'type' => $type,
+                'source' => $source,
+                'errors' => $result->isSuccess() ? [] : $result->getErrorMessages(),
+            ]);
+            return $id;
         } catch (\Throwable $e) {
             Logger::warning('RunLogTable: не удалось записать старт прогона', ['error' => $e->getMessage()]);
             return 0;
@@ -210,6 +201,10 @@ class RunLogTable extends DataManager
         ?string $message = null
     ): void {
         if ($id <= 0) {
+            Logger::debug('RunLogTable::logProgress: нет активной записи прогона (id=0)', [
+                'percent' => $percent,
+                'processed' => $processed,
+            ]);
             return;
         }
         try {
@@ -316,8 +311,14 @@ class RunLogTable extends DataManager
                     'limit' => 1,
                 ])->fetch();
             }
-            return $row ? (int)$row['ID'] : 0;
+            $id = $row ? (int)$row['ID'] : 0;
+            Logger::debug('RunLogTable::latestActive: поиск активного прогона', [
+                'profile_id' => $profileId,
+                'found_id' => $id,
+            ]);
+            return $id;
         } catch (\Throwable $e) {
+            Logger::warning('RunLogTable::latestActive: ошибка поиска активного прогона', ['error' => $e->getMessage()]);
             return 0;
         }
     }

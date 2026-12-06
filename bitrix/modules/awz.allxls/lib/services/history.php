@@ -41,6 +41,9 @@ class History
 
     /** @var bool ошибка доступности таблицы уже залогирована (один раз на процесс) */
     private static bool $tableErrorLogged = false;
+
+    /** @var bool «журнал выключен» уже залогирован (один раз на процесс) */
+    private static bool $disabledLogged = false;
     /** @var string маркер текущего запуска импорта (PROCESS.RUN_STARTED) */
     private static string $runId = '';
     /** @var int ID профиля текущего запуска импорта (для журнала из сервисов-приемников) */
@@ -213,6 +216,10 @@ class History
         array $oldValues = [], array $newValues = [], string $destType = ''
     ): void {
         if (!self::enabled()) {
+            if (!self::$disabledLogged) {
+                self::$disabledLogged = true;
+                Logger::debug('Журнал изменений: запись пропущена — журнал выключен (JOURNAL_DAYS=0)');
+            }
             return;
         }
         try {
@@ -599,27 +606,34 @@ class History
             return ['removed' => 0, 'partial' => false];
         }
         $start = microtime(true);
+        // 1) бэкапы файлов удаляются ДО массового удаления записей (FILES
+        // заполнены у немногих записей — проход быстрый; при переполнении
+        // лимита возвращаем partial — JS-цепочка на клиенте повторит вызов)
         $res = HistoryTable::getList([
             'select' => ['ID', 'FILES'],
+            'filter' => ['!=FILES' => ''],
             'order' => ['ID' => 'ASC'],
         ]);
         while ($row = $res->fetch()) {
-            if ((microtime(true) - $start) > $timeLimit) {
-                $partial = true;
-                break;
-            }
             $filesMap = $row['FILES'] ? (array)unserialize($row['FILES'], ['allowed_classes' => false]) : [];
-            HistoryTable::delete((int)$row['ID']);
             self::deleteBackupFiles($filesMap);
-            $removed++;
+            if ((microtime(true) - $start) > $timeLimit) {
+                return ['removed' => 0, 'partial' => true];
+            }
         }
+        // 2) массовое удаление записей одним запросом: построчный ORM-delete
+        // не укладывался в лимит времени на больших журналах (10k+ записей) —
+        // вызов падал по таймауту, кнопка выглядела неработающей
+        $connection = \Bitrix\Main\Application::getConnection();
+        $tableName = HistoryTable::getTableName();
+        $removed = (int)$connection->queryScalar("SELECT COUNT(*) FROM {$tableName}");
         if ($removed > 0) {
+            $connection->queryExecute("DELETE FROM {$tableName}");
             Logger::info('Журнал изменений очищен полностью (кнопка в списке журнала)', [
                 'removed' => $removed,
-                'partial' => $partial,
             ]);
         }
-        return ['removed' => $removed, 'partial' => $partial];
+        return ['removed' => $removed, 'partial' => false];
     }
 
     /**

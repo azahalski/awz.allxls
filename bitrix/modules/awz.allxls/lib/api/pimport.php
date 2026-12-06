@@ -301,11 +301,24 @@ class Pimport extends Chain\Rules {
             } else {
                 $this->manualRunLogId = RunLogTable::latestActive($id);
             }
+            if ($this->manualRunLogId <= 0) {
+                \Awz\Allxls\Logger::debug('Pimport: активная запись прогона отсутствует', [
+                    'profile_id' => $id,
+                    'reset' => $reset ? 'Y' : 'N',
+                ]);
+            }
         }
         $runLogId = ($this->manualRunLogId > 0) ? $this->manualRunLogId : $this->runLogId;
 
         // история хитов: запись на каждый вызов импорта (шаг прогона)
         $hitLog = RunHitTable::logHitStart($runLogId, $id, 'import');
+        if ($hitLog['id'] <= 0) {
+            \Awz\Allxls\Logger::debug('Pimport: запись шага не создана', [
+                'profile_id' => $id,
+                'run_log_id' => $runLogId,
+                'hit_log' => $hitLog,
+            ]);
+        }
 
         // если max_execution_time хостинга жесткий (set_time_limit не работает),
         // хит не должен превышать его — иначе процесс убивается до сохранения

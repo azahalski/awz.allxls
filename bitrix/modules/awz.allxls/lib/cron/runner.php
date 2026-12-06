@@ -472,6 +472,13 @@ class Runner
         $runLogId = RunLogTable::logStart($id, (string)($profile['TYPE'] ?? 'import'), $this->source, RunLogTable::STATUS_RUN);
         $this->currentRunLogId = $runLogId;
         $runLogStart = time();
+        \Awz\Allxls\Logger::debug('Runner: захват профиля cron-процессом', [
+            'profile_id' => $id,
+            'type' => (string)($profile['TYPE'] ?? 'import'),
+            'source' => $this->source,
+            'run_log_id' => $runLogId,
+            'explicit' => $explicit ? 'Y' : 'N',
+        ]);
 
         // пошаговый режим: CRON_HIT_TIME>0 — за один вызов обрабатываем не более
         // указанного числа секунд (состояние в PROCESS продолжает ход на следующем вызове)

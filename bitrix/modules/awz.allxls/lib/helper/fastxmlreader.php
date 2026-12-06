@@ -658,7 +658,12 @@ class FastXmlReader {
 		if (!$reader) {
 			return false;
 		}
-		// промотка к элементу с номером lastRow+1
+		// промотка к элементу с номером lastRow+1 с синхронизацией
+		// байтового курсора: без нее bytePos оставался 0, а scanItemEnd
+		// следующих строк сканировал файл с начала — курсор коммитился
+		// на позицию другого элемента, возобновление шло мимо строки
+		// (дедуп не узнавал строки — элементы дублировались)
+		$scanPos = 0;
 		for ($i = 0; $i < $this->state['lastRow']; $i++) {
 			if (!$this->seekNextItem($reader, $segments)) {
 				// сохраненная позиция за пределами файла — чтение завершено
@@ -667,6 +672,17 @@ class FastXmlReader {
 				return false;
 			}
 			$this->skipItemBody($reader);
+			$end = $this->scanItemEnd($scanPos, $segments);
+			if ($end < 0) {
+				// скан не смог определить конец пропущенного элемента —
+				// байтовый курсор недостоверен (следующий хит снова промотает)
+				$scanPos = -1;
+				break;
+			}
+			$scanPos = $end;
+		}
+		if ($scanPos > 0) {
+			$this->state['bytePos'] = $scanPos;
 		}
 		$this->reader = $reader;
 		$this->state['sheetIndex'] = $sheetIndex;
@@ -1540,8 +1556,14 @@ class FastXmlReader {
 					]);
 					return -1;
 				}
-				if (ftell($this->rawFh) !== $this->rawBufStart) {
-					fseek($this->rawFh, $this->rawBufStart);
+				// докачка идет в КОНЕЦ буфера: ftell должен стоять после
+				// уже буферизованного хвоста. Seek на rawBufStart перечитывал
+				// хвост повторно — он дублировался в буфере и весь последующий
+				// лексер сдвигался на длину хвоста (курсор элемента «уплывал»,
+				// при возобновлении дедуп пропускал строки и дублировал элементы)
+				$needPos = $this->rawBufStart + strlen($this->rawBuf);
+				if (ftell($this->rawFh) !== $needPos) {
+					fseek($this->rawFh, $needPos);
 				}
 				$chunk = fread($this->rawFh, 65536);
 				if ($chunk === false || $chunk === '') {

@@ -1,4 +1,7 @@
 <!-- cl-start -->
+**version 1.1.2**
+- Добавлен updater.php: при обновлении проверяется наличие всех таблиц и индексов модуля (install/db/mysql/install.sql, install/db/pgsql/install.sql) и создаются отсутствующие;
+
 ## История версий
 
 **version 1.1.1**    

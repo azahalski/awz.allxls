@@ -1273,11 +1273,25 @@ class Pexport extends \Bitrix\Main\Engine\Controller {
             } else {
                 $manualRunLogId = RunLogTable::latestActive($id);
             }
+            if ($manualRunLogId <= 0) {
+                \Awz\Allxls\Logger::debug('Pexport: активная запись прогона отсутствует', [
+                    'profile_id' => $id,
+                    'reset' => $reset ? 'Y' : 'N',
+                    'from_cron' => $fromCron,
+                ]);
+            }
         }
         $runLogId = ($manualRunLogId > 0) ? $manualRunLogId : $this->runLogId;
 
         // история хитов: запись на каждый вызов экспорта (шаг прогона)
         $hitLog = RunHitTable::logHitStart($runLogId, $id, 'export');
+        if (($hitLog['id'] ?? 0) <= 0) {
+            \Awz\Allxls\Logger::debug('Pexport: запись шага не создана', [
+                'profile_id' => $id,
+                'run_log_id' => $runLogId,
+                'hit_log' => $hitLog,
+            ]);
+        }
 
         $profile = $this->getProfile($id);
         if ($profile === null) return null;
