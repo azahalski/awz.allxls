@@ -1,4 +1,4 @@
-﻿# SPEC — тесты (`awz.allxls`)
+# SPEC — тесты (`awz.allxls`)
 
 Автотесты модуля: **Selenium (браузер) + Python**. Полный каркас модуля — в `AGENTS.md`.
 
