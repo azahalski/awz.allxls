@@ -39,19 +39,3 @@
 [TR][TD][IMG WIDTH=10 HEIGHT=10]https://zahalski.dev/upload/awz.load.ai/4zhdkguvu3.png[/IMG][IMG WIDTH=44 HEIGHT=44]https://zahalski.dev/upload/awz.load.ai/4pnzhtmv18.png[/IMG][/TD][TD][IMG WIDTH=10 HEIGHT=10]https://zahalski.dev/upload/awz.load.ai/4zhdkguvu3.png[/IMG]Без программиста: профиль собирается в мастере за четыре шага, расписание задаётся в админке.[/TD][/TR]
 [/TABLE]
 [/center]
-
-
-[size=18pt][b]Программный интерфейс[/b][/size]
-[IMG WIDTH=225 HEIGHT=9]https://zahalski.dev/upload/awz.load.ai/lv1iyow5dj.png[/IMG]
-[b]REST-контроллеры и события открыты для ваших решений:[/b]
-[LIST][*][b]Awz\Allxls\Api\Profiles[/b] - сборка профиля: save, saveFile, settings, createProperty;[*][b]Awz\Allxls\Api\Pimport[/b] - запуск и контроль импорта из кода;[*][b]Awz\Allxls\Api\Pexport[/b] - выгрузка: settings, colsettings, saveParams, export, finish;[*]События [b]onAwzAllxlsGetMacros[/b] и [b]onAwzAllxlsExpandMacros[/b] - свои макросы в правилах обработки;[*]Хук для ИИ-агента - при установленном [b]awz.bxorm[/b].[/LIST]
-
-[b]Пример:[/b]
-[code]BX.ajax.runAction('awz:allxls.api.profiles.save', {
-    data: {
-        fields: {
-            NAME: 'Прайс поставщика',
-            TYPE: 'import'
-        }
-    }
-});[/code]
