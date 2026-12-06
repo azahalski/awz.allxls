@@ -17,8 +17,8 @@ use Awz\Allxls\Handlers;
 use PhpOffice\PhpSpreadsheet\Reader\IReadFilter;
 
 /**
- * Р Р°Р±РѕС‚Р° СЃ С…РµС€Р°РјРё РёРјРїРѕСЂС‚Р° (РґРµРґСѓРїР»РёРєР°С†РёСЏ СЃС‚СЂРѕРє): РїРѕРёСЃРє/СЃРѕС…СЂР°РЅРµРЅРёРµ/СѓРґР°Р»РµРЅРёРµ
- * С…РµС€РµР№, С…РµС€ РІ РїР°РјСЏС‚Рё РїСЂРѕС„РёР»СЏ.
+ * Работа с хешами импорта (дедупликация строк): поиск/сохранение/удаление
+ * хешей, хеш в памяти профиля.
  */
 class PimportHashes extends PimportStats {
 
@@ -169,6 +169,14 @@ class PimportHashes extends PimportStats {
 }
     protected function rowHash(array $row): string
 {
+    // сервисные ключи загрузки (CATEGORY_BIND, SYSTEM_*, *_BIND и т.п.)
+    // в хеш строки/элемента не включаются: смена привязок категорий или
+    // системных опций не должна перезапускать импорт строк
+    foreach ($row as $hashKey => $hashValue) {
+        if (is_string($hashKey) && $this->isServiceLoadKey($hashKey)) {
+            unset($row[$hashKey]);
+        }
+    }
     // рекурсивная нормализация: сортировка ключей, приведение к строкам
     $normalize = static function ($value) use (&$normalize) {
         if (is_array($value)) {

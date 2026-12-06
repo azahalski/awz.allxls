@@ -298,6 +298,12 @@ class awz_allxls extends CModule
             require_once($historyFile);
             \Awz\Allxls\Services\History::registerCleanAgent();
         }
+        // агент очистки истории запусков (раз в сутки)
+        $runLogFile = $_SERVER['DOCUMENT_ROOT'].'/bitrix/modules/'.$this->MODULE_ID.'/lib/tables/runlog.php';
+        if (file_exists($runLogFile)) {
+            require_once($runLogFile);
+            \Awz\Allxls\Tables\RunLogTable::registerCleanAgent();
+        }
         return true;
     }
 
@@ -364,6 +370,36 @@ class awz_allxls extends CModule
                 .'/install/db/'.$connection->getType().'/history.sql';
             if (file_exists($historyFile)) {
                 foreach (preg_split('~;\s*\n~', file_get_contents($historyFile)) as $stmt) {
+                    $stmt = trim($stmt);
+                    if ($stmt !== '') {
+                        $connection->queryExecute($stmt);
+                    }
+                }
+            }
+        } catch (\Exception $e) {
+        }
+
+        // таблица истории запусков (ленивая миграция для старых установок)
+        try {
+            $runsFile = $_SERVER['DOCUMENT_ROOT'].'/bitrix/modules/'.$this->MODULE_ID
+                .'/install/db/'.$connection->getType().'/runs.sql';
+            if (file_exists($runsFile)) {
+                foreach (preg_split('~;\s*\n~', file_get_contents($runsFile)) as $stmt) {
+                    $stmt = trim($stmt);
+                    if ($stmt !== '') {
+                        $connection->queryExecute($stmt);
+                    }
+                }
+            }
+        } catch (\Exception $e) {
+        }
+
+        // таблица истории хитов (шагов) обработки
+        try {
+            $runsHitsFile = $_SERVER['DOCUMENT_ROOT'].'/bitrix/modules/'.$this->MODULE_ID
+                .'/install/db/'.$connection->getType().'/runs_hits.sql';
+            if (file_exists($runsHitsFile)) {
+                foreach (preg_split('~;\s*\n~', file_get_contents($runsHitsFile)) as $stmt) {
                     $stmt = trim($stmt);
                     if ($stmt !== '') {
                         $connection->queryExecute($stmt);

@@ -70,6 +70,85 @@ class ProfilesHelper {
     }
 
     /**
+     * Относительный каталог загрузок ('/upload'): из опции main upload_dir
+     * (может отличаться от '/upload'), нормализуется к виду '/upload'.
+     */
+    public static function getUploadDirRel(): string
+    {
+        $dir = trim((string)\Bitrix\Main\Config\Option::get('main', 'upload_dir', '/upload/'));
+        if ($dir === '') $dir = '/upload/';
+        if (preg_match('#^([A-Za-z]:[\\\\/]|/)#', $dir)) {
+            // абсолютный upload_dir в опции — относительный не определим,
+            // используем стандартный
+            return '/upload';
+        }
+        return '/'.trim($dir, '/');
+    }
+
+    /**
+     * Реальный абсолютный путь каталога загрузок (upload может быть
+     * символической ссылкой или лежать вне document root — realpath
+     * разрешает оба случая).
+     */
+    public static function getUploadDirReal(): string
+    {
+        $docRoot = rtrim((string)\Bitrix\Main\Application::getDocumentRoot(), '/\\');
+        $real = realpath($docRoot.self::getUploadDirRel());
+        if ($real !== false) {
+            return $real;
+        }
+        $opt = trim((string)\Bitrix\Main\Config\Option::get('main', 'upload_dir', '/upload/'));
+        if (preg_match('#^([A-Za-z]:[\\\\/]|/)#', $opt)) {
+            $real = realpath(rtrim(str_replace('\\', '/', $opt), '/'));
+            if ($real !== false) {
+                return $real;
+            }
+        }
+        return $docRoot.self::getUploadDirRel();
+    }
+
+    /**
+     * Нормализация пути файла выгрузки/импорта к относительному виду
+     * (от document root): путь может быть абсолютным, в том числе вне
+     * document root (upload — символическая ссылка). Возвращает путь
+     * вида '/upload/...' либо '' — путь не внутри каталога загрузок.
+     */
+    public static function normalizeUploadRelPath(string $path): string
+    {
+        $path = trim($path);
+        if ($path === '' || preg_match('#^https?://#i', $path)) {
+            return '';
+        }
+        $docRoot = rtrim((string)\Bitrix\Main\Application::getDocumentRoot(), '/\\');
+        $abs = str_replace('\\', '/', $path);
+        // двойные слеши → одинарные
+        $abs = preg_replace('#/+#', '/', $abs);
+        if (!preg_match('#^([A-Za-z]:/|/)#', $abs)) {
+            $abs = $docRoot.'/'.$abs;
+        }
+        // файл может еще не существовать (создается при экспорте) —
+        // резолвим по существующему каталогу
+        $real = realpath($abs);
+        if ($real === false) {
+            $dirReal = realpath(dirname($abs));
+            $real = ($dirReal !== false) ? $dirReal.'/'.basename($abs) : '';
+        }
+        $uploadReal = str_replace('\\', '/', self::getUploadDirReal());
+        $realNorm = str_replace('\\', '/', (string)$real);
+        if ($realNorm !== '' && strpos($realNorm, $uploadReal.'/') === 0) {
+            return self::getUploadDirRel().'/'.ltrim(substr($realNorm, strlen($uploadReal)), '/');
+        }
+        // realpath не сработал (каталога еще нет) — текстовая нормализация:
+        // принимает относительные пути в пределах upload (без ../)
+        $norm = '/'.ltrim(preg_replace('#^([A-Za-z]:)?/#', '', $abs), '/');
+        $uploadRel = self::getUploadDirRel();
+        if (strpos($norm, $uploadRel.'/') === 0 && strpos($norm, '..') === false) {
+            return $norm;
+        }
+        return '';
+    }
+
+    /**
      * Приведение значения CSV к UTF-8 (файлы в cp1251 перекодируются).
      *
      * @param string $value исходное значение
@@ -82,6 +161,54 @@ class ProfilesHelper {
         }
         $converted = @iconv('cp1251', 'utf-8//IGNORE', $value);
         return $converted === false ? $value : $converted;
+    }
+
+    /**
+     * Гарантированно валидная UTF-8 строка (для сообщений об ошибках и данных
+     * JSON-ответа). Валидный UTF-8 возвращается как есть; иначе пробуется
+     * перекодировка из cp1251, затем срез невалидных байтов; если ничего
+     * не помогло — пустая строка. Без этого Json::encode ответа падает с
+     * "Malformed UTF-8 characters", и клиент получает 500 вместо ошибки.
+     *
+     * @param string $value исходное значение
+     * @return string значение в валидном UTF-8
+     */
+    public static function toUtf8Safe(string $value): string
+    {
+        if ($value === '' || mb_check_encoding($value, 'UTF-8')) {
+            return $value;
+        }
+        $converted = @iconv('cp1251', 'utf-8//IGNORE', $value);
+        if (is_string($converted) && $converted !== '' && mb_check_encoding($converted, 'UTF-8')) {
+            return $converted;
+        }
+        $converted = @iconv('UTF-8', 'UTF-8//IGNORE', $value);
+        if (is_string($converted) && mb_check_encoding($converted, 'UTF-8')) {
+            return $converted;
+        }
+        return '';
+    }
+
+    /**
+     * Рекурсивная санитизация массива/строки до валидного UTF-8
+     * (строковые ключи и значения; объекты не затрагиваются).
+     *
+     * @param mixed $data исходные данные
+     * @return mixed данные с валидным UTF-8 в строках
+     */
+    public static function sanitizeUtf8Deep($data)
+    {
+        if (is_string($data)) {
+            return self::toUtf8Safe($data);
+        }
+        if (is_array($data)) {
+            $result = [];
+            foreach ($data as $key => $value) {
+                $result[is_string($key) ? self::toUtf8Safe($key) : $key] = self::sanitizeUtf8Deep($value);
+            }
+            return $result;
+        }
+        return $data;
     }
 
     /**
@@ -310,6 +437,22 @@ class ProfilesHelper {
                     $groups = array_merge($groups, (array)$service->getFields($ormFile));
                 }
             }
+        }
+
+        // импорт в инфоблок: служебное сопоставление «Автосоздание свойств» —
+        // создает свойства из JSON-агрегата колонки (param_json:
+        // [{"name":"Цвет","value":"Белый","unit":"мм"},...]), ведет себя как
+        // обычное поле: настройки (шестеренка) и правила обработки значений
+        if ($settings['DEST_TYPE'] === 'iblock' && (int)($settings['IBLOCK_ID'] ?? 0) > 0) {
+            $groups[] = [
+                'NAME' => 'Автосоздание свойств',
+                'ITEMS' => [
+                    [
+                        'ID' => 'AUTOPROPS',
+                        'NAME' => 'Автосоздание свойств (из JSON-агрегата) [AUTOPROPS]',
+                    ],
+                ],
+            ];
         }
 
         // кастомные поля профиля (задаются на этапе настроек полей,
@@ -948,6 +1091,9 @@ class ProfilesHelper {
             'MAP' => $tree['map'],
             'BUILT' => date('Y-m-d H:i:s'),
             'SIG' => $sig,
+            // привязки категорий файла к разделам инфоблока сохраняются
+            // при пересборке дерева (изменился файл, а не привязки)
+            'BIND' => is_array($catTree['BIND'] ?? null) ? $catTree['BIND'] : [],
         ];
         $tree['cached'] = false;
         return $tree;
@@ -998,9 +1144,10 @@ class ProfilesHelper {
      * @param string $absPath абсолютный путь к файлу
      * @param string|array $xmlPaths пути до элементов (XML_PATHS)
      * @param array $savedSheets сохраненные настройки листов (SHEET1/SHEET2/...)
+     * @param int $maxRepeats максимум динамических ключей именованных элементов одного тега (MAX_PARAMS; 0 — по умолчанию 10)
      * @return array[] список структур листов (buildSheetData)
      */
-    public static function buildXmlSheets(string $absPath, $xmlPaths, array $savedSheets = []): array
+    public static function buildXmlSheets(string $absPath, $xmlPaths, array $savedSheets = [], int $maxRepeats = 0, string $nameAttr = 'name'): array
     {
         $paths = self::parseXmlPaths($xmlPaths);
         if (!$paths) return [];
@@ -1008,6 +1155,22 @@ class ProfilesHelper {
 
         $sheets = [];
         $fast = new FastXmlReader($absPath, $pathStrings);
+        // лимит динамических ключей именованных элементов (MAX_PARAMS, шаг 2)
+        $fast->setMaxRepeats($maxRepeats);
+        // имя служебного атрибута-названия (NAME_ATTR, шаг 2; по умолчанию name)
+        $fast->setNameAttr($nameAttr);
+        // пользовательские динамические колонки (CUSTOM=Y) — формируются
+        // всегда, автоматический лимит на них не действует
+        $forced = [];
+        foreach ($savedSheets as $savedSheet) {
+            foreach ((array)($savedSheet['COLUMNS'] ?? []) as $savedCol) {
+                if (is_array($savedCol) && ($savedCol['CUSTOM'] ?? '') === 'Y') {
+                    $h = trim((string)($savedCol['HEADER'] ?? ''));
+                    if ($h !== '') $forced[] = $h;
+                }
+            }
+        }
+        if ($forced) $fast->setForcedKeys($forced);
         $heads = $fast->readSheetsHead(30);
         // карта именованных колонок: ключ (param_xxx) => исходное значение
         // атрибута name (реальное название на русском) — для отображения в UI
@@ -1081,6 +1244,19 @@ class ProfilesHelper {
                     }
                 }
                 unset($col);
+            }
+            // динамические колонки пользователя (HEADER с '@', например warehouse@name) —
+            // восстанавливаются из сохраненных настроек: в шапке файла их нет
+            $sheetData['COLUMNS'] = self::restoreCustomColumns($sheetData['COLUMNS'], $saved);
+            // наблюдаемые атрибуты тегов (тег => [имена]) — для подсказок
+            // динамических колонок в UI (кнопка добавления у колонки)
+            if (method_exists($fast, 'getTagAttrs')) {
+                $sheetData['TAG_ATTRS'] = $fast->getTagAttrs();
+            }
+            // наблюдаемые названия именованных элементов по тегам —
+            // для подсказок динамических колонок значений в UI
+            if (method_exists($fast, 'getTagNames')) {
+                $sheetData['TAG_NAMES'] = $fast->getTagNames();
             }
             $sheets[] = $sheetData;
         }
@@ -1220,8 +1396,10 @@ class ProfilesHelper {
             if ($alias === '') {
                 $alias = $headerAlias;
             }
-            // колонки param_* по умолчанию скрыты (без сохраненной настройки)
-            $defaultInclude = (str_starts_with($alias, 'param_') || str_starts_with(mb_strtolower($header), 'param')) ? 'N' : 'Y';
+            // JSON-агрегаты (param_json, warehouse_json) — всегда включены,
+            // даже если в сохраненных настройках остался старый N
+            $isJsonAgg = str_ends_with($alias, '_json') || str_ends_with(mb_strtolower($header), '_json');
+            $defaultInclude = (!$isJsonAgg && (str_starts_with($alias, 'param_') || str_starts_with(mb_strtolower($header), 'param'))) ? 'N' : 'Y';
 
             $columns[] = [
                 'KEY' => $key,
@@ -1232,7 +1410,7 @@ class ProfilesHelper {
                 'SAMPLES' => array_map(function ($row) use ($i) {
                     return (string)($row[$i] ?? '');
                 }, $sampleRows),
-                'INCLUDE' => (($savedCol['INCLUDE'] ?? $defaultInclude) === 'N') ? 'N' : 'Y',
+                'INCLUDE' => $isJsonAgg ? 'Y' : ((($savedCol['INCLUDE'] ?? $defaultInclude) === 'N') ? 'N' : 'Y'),
                 'ALIAS' => $alias,
                 'MAPS' => is_array($savedCol['MAPS'] ?? null) ? $savedCol['MAPS'] : [],
                 'MAP_SETTINGS' => is_array($savedCol['MAP_SETTINGS'] ?? null) ? $savedCol['MAP_SETTINGS'] : [],
@@ -1311,8 +1489,10 @@ class ProfilesHelper {
             if ($alias === '') {
                 $alias = $headerAlias;
             }
-            // колонки param_* по умолчанию скрыты (без сохраненной настройки)
-            $defaultInclude = (str_starts_with($alias, 'param_') || str_starts_with(mb_strtolower($header), 'param')) ? 'N' : 'Y';
+            // JSON-агрегаты (param_json, warehouse_json) — всегда включены,
+            // даже если в сохраненных настройках остался старый N
+            $isJsonAgg = str_ends_with($alias, '_json') || str_ends_with(mb_strtolower($header), '_json');
+            $defaultInclude = (!$isJsonAgg && (str_starts_with($alias, 'param_') || str_starts_with(mb_strtolower($header), 'param'))) ? 'N' : 'Y';
 
             $columns[] = [
                 'KEY' => $key,
@@ -1323,7 +1503,7 @@ class ProfilesHelper {
                 'SAMPLES' => array_map(function ($row) use ($i) {
                     return (string)($row[$i] ?? '');
                 }, $sampleRows),
-                'INCLUDE' => (($savedCol['INCLUDE'] ?? $defaultInclude) === 'N') ? 'N' : 'Y',
+                'INCLUDE' => $isJsonAgg ? 'Y' : ((($savedCol['INCLUDE'] ?? $defaultInclude) === 'N') ? 'N' : 'Y'),
                 'ALIAS' => $alias,
                 'MAPS' => is_array($savedCol['MAPS'] ?? null) ? $savedCol['MAPS'] : [],
                 'MAP_SETTINGS' => is_array($savedCol['MAP_SETTINGS'] ?? null) ? $savedCol['MAP_SETTINGS'] : [],
@@ -1345,6 +1525,63 @@ class ProfilesHelper {
                 return $v >= 1 && $v <= 9;
             })),
         ];
+    }
+
+    /**
+     * Восстановление пользовательских динамических колонок (HEADER содержит '@',
+     * например warehouse@name / param@value) из сохраненных настроек листа.
+     * Такие колонки отсутствуют в шапке файла (readSheetsHead) — при перестроении
+     * листа они бы терялись; здесь они добавляются в конец списка со свободным
+     * позиционным ключом col_N (выравнивание строк при импорте идет по HEADER,
+     * не по позиции, поэтому изменение индекса безопасно).
+     *
+     * @param array $columns построенные по файлу колонки
+     * @param array $saved сохраненные настройки листа
+     * @return array
+     */
+    public static function restoreCustomColumns(array $columns, array $saved): array
+    {
+        $savedColumns = is_array($saved['COLUMNS'] ?? null) ? $saved['COLUMNS'] : [];
+        if (empty($savedColumns)) return $columns;
+
+        $usedIdx = [];
+        $headers = [];
+        foreach ($columns as $col) {
+            if (!is_array($col)) continue;
+            $usedIdx[(int)($col['INDEX'] ?? 0)] = true;
+            $headers[(string)($col['HEADER'] ?? '')] = true;
+        }
+        $custom = [];
+        foreach ($savedColumns as $savedCol) {
+            if (!is_array($savedCol)) continue;
+            $header = trim((string)($savedCol['HEADER'] ?? ''));
+            if ($header === '' || strpos($header, '@') === false) continue;
+            // тег@value — дубликат ключа тега (текст тега и так в нем), не восстанавливается
+            if (str_ends_with($header, '@value')) continue;
+            if (isset($headers[$header])) continue;
+            $headers[$header] = true;
+            // свободный позиционный ключ (без коллизий с колонками файла)
+            $idx = 0;
+            while (isset($usedIdx[$idx])) $idx++;
+            $usedIdx[$idx] = true;
+            $alias = trim((string)($savedCol['ALIAS'] ?? ''));
+            if ($alias === '') $alias = self::transliterate($header);
+            $custom[] = [
+                'KEY' => 'col_'.$idx,
+                'INDEX' => $idx,
+                'LETTER' => Coordinate::stringFromColumnIndex($idx + 1),
+                'HEADER' => $header,
+                'SAMPLE' => '',
+                'SAMPLES' => [],
+                'INCLUDE' => (($savedCol['INCLUDE'] ?? 'Y') === 'N') ? 'N' : 'Y',
+                'ALIAS' => $alias,
+                'MAPS' => is_array($savedCol['MAPS'] ?? null) ? $savedCol['MAPS'] : [],
+                'MAP_SETTINGS' => is_array($savedCol['MAP_SETTINGS'] ?? null) ? $savedCol['MAP_SETTINGS'] : [],
+                'CUSTOM' => 'Y',
+            ];
+        }
+        if (empty($custom)) return $columns;
+        return array_merge($columns, $custom);
     }
 
     /**

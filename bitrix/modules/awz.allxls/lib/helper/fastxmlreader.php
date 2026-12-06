@@ -64,6 +64,24 @@ class FastXmlReader {
 	/** @var string разделитель повторяющихся значений */
 	private string $repeatDelim = ', ';
 
+	/** @var int максимум динамических ключей именованных элементов одного тега в строке (значения сверх лимита идут только в общие ключи и JSON-агрегат) */
+	private int $maxRepeats = 10;
+
+	/** @var string имя служебного атрибута-названия (его значение формирует именованные ключи тег_<имя>); настраивается (SETNAME_ATTR, по умолчанию name) */
+	private string $nameAttr = 'name';
+
+	/** @var array пользовательские динамические колонки (HEADER => true) — всегда формируются, лимит maxRepeats на них не действует */
+	private array $forcedKeys = [];
+
+	/** @var array счетчик именованных ключей по тегам при чтении шапки (лимит maxRepeats действует на весь union шапки, а не на каждый элемент) */
+	private array $headNamedCount = [];
+
+	/** @var array наблюдаемые атрибуты по тегам (тег => [имя атрибута,...]); заполняется при чтении шапки (collectNames) — для подсказок динамических колонок в UI */
+	private array $tagAttrs = [];
+
+	/** @var array наблюдаемые названия именованных элементов по тегам (тег => [транслит => ['NAME'=>исходное,'ATTRS'=>[атрибуты]]]); заполняется при чтении шапки — для подсказок динамических колонок в UI */
+	private array $tagNames = [];
+
 	/** @var string[] стек открытых тегов текущего потока (для матчинга пути) */
 	private array $elemStack = [];
 
@@ -477,6 +495,40 @@ class FastXmlReader {
 	}
 
 	/**
+	 * Максимум динамических ключей именованных элементов одного тега в строке
+	 * (<param name="..."> -> param_<имя>: первые N элементов формируют
+	 * индивидуальные ключи, остальные — только общие ключи тега и JSON-агрегат).
+	 * 0 — значение по умолчанию (10).
+	 */
+	public function setMaxRepeats(int $max): void
+	{
+		$this->maxRepeats = $max > 0 ? $max : 10;
+	}
+
+	/**
+	 * Имя служебного атрибута-названия: его значение формирует именованные
+	 * ключи (тег_транслитзначение). По умолчанию name; пусто — name.
+	 */
+	public function setNameAttr(string $name): void
+	{
+		$name = trim($name);
+		$this->nameAttr = $name !== '' ? $name : 'name';
+	}
+
+	/**
+	 * Пользовательские динамические колонки (HEADER) — их ключи формируются
+	 * всегда, автоматический лимит maxRepeats на них не распространяется.
+	 */
+	public function setForcedKeys(array $headers): void
+	{
+		$this->forcedKeys = [];
+		foreach ($headers as $h) {
+			$h = trim((string)$h);
+			if ($h !== '') $this->forcedKeys[$h] = true;
+		}
+	}
+
+	/**
 	 * Состояние пошагового чтения
 	 */
 	public function getState(): array
@@ -789,6 +841,9 @@ class FastXmlReader {
 	{
 		$maxItems = max(1, $maxItems);
 		$this->namesMap = [];
+		$this->tagAttrs = [];
+		$this->tagNames = [];
+		$this->headNamedCount = [];
 		$this->collectNames = true;
 		$result = [];
 		foreach ($this->sheets as $index => $sheet) {
@@ -983,6 +1038,10 @@ class FastXmlReader {
 	/**
 	 * Чтение флэт-карты значений текущего элемента (reader стоит на его START_ELEMENT).
 	 * Атрибуты элемента -> leaf_attrключ, текст и вложенные теги -> рекурсивно.
+	 * Дополнительно формируются динамические ключи вида тег@атрибут (все атрибуты,
+	 * включая name) — <warehouse name="Самара" unit="шт">5</warehouse>
+	 * -> warehouse@name, warehouse@unit. Ключ тег@value не формируется —
+	 * текст тега и так есть в ключе тега (дубликат).
 	 *
 	 * @return array [key => value] (повторы склеены разделителем)
 	 */
@@ -990,15 +1049,19 @@ class FastXmlReader {
 	{
 		$leafTag = (string)$segments[count($segments) - 1];
 		$leaf = $this->makeKey([$leafTag]);
+		$leafTagKey = $leaf; // имя тега без учета name — для динамических ключей тег@*
 		$values = [];
 		$jsonValues = []; // именованные вложенные теги: [тег => список объектов]
+		$namedCount = []; // счетчик именованных элементов по тегам (лимит динамических ключей)
 		$leafNameAttr = '';
 		$leafAttrs = []; // атрибуты элемента листа кроме name
+		$leafGeneric = []; // все атрибуты элемента (для динамических ключей тег@атрибут)
 		if ($reader->hasAttributes) {
 			while ($reader->moveToNextAttribute()) {
 				$attrName = $reader->localName;
 				if ($attrName === '' || $attrName === 'xmlns') continue;
-				if ($attrName === 'name') {
+				$leafGeneric[$attrName] = (string)$reader->value;
+				if ($attrName === $this->nameAttr) {
 					$leafNameAttr = trim((string)$reader->value);
 					continue;
 				}
@@ -1006,15 +1069,37 @@ class FastXmlReader {
 			}
 			$reader->moveToElement();
 		}
+		foreach ($leafGeneric as $attrName => $attrValue) {
+			// динамические ключи вида warehouse@name, warehouse@unit
+			$this->addValue($values, $leafTagKey.'@'.$attrName, $attrValue);
+		}
+		if ($this->collectNames) {
+			// наблюдаемые атрибуты тега — для подсказок динамических колонок в UI
+			$this->tagAttrs[$leafTagKey] = $this->tagAttrs[$leafTagKey] ?? [];
+			foreach ($leafGeneric as $attrName => $attrValue) {
+				if (!in_array($attrName, $this->tagAttrs[$leafTagKey], true)) {
+					$this->tagAttrs[$leafTagKey][] = $attrName;
+				}
+			}
+		}
+		$leafOverLimit = false;
 		if ($leafNameAttr !== '') {
 			// именованный элемент листа: ключи от имени тега
 			// <warehouse name="Самара" unit="шт">5</warehouse> -> warehouse_samara, warehouse_samara_unit
 			$leaf = $this->makeKey([ProfilesHelper::transliterate($leafTag), ProfilesHelper::transliterate($leafNameAttr)]);
+			// динамические ключи сверх лимита не формируются (значение идет
+			// только в общие ключи тега и JSON-агрегат); пользовательские
+			// колонки (forcedKeys) формируются всегда
+			$leafOverLimit = $this->isNamedOverLimit($leafTagKey, $leaf, $namedCount);
 			if ($this->collectNames) {
 				$this->namesMap[$leaf] = $leafNameAttr;
+				// наблюдаемое название именованного элемента (для подсказок UI)
+				$this->recordTagName($leafTagKey, $leafNameAttr, array_keys($leafGeneric));
 			}
-			foreach ($leafAttrs as $attrName => $attrValue) {
-				$this->addValue($values, $this->makeKey([$leaf, $attrName], true), $attrValue);
+			if (!$leafOverLimit) {
+				foreach ($leafAttrs as $attrName => $attrValue) {
+					$this->addValue($values, $this->makeKey([$leaf, $attrName], true), $attrValue);
+				}
 			}
 		} else {
 			foreach ($leafAttrs as $attrName => $attrValue) {
@@ -1028,9 +1113,11 @@ class FastXmlReader {
 				$this->readerEof = true;
 			}
 		} else {
-			$text = $this->collectElement($reader, $leaf, $values, $jsonValues);
+			$text = $this->collectElement($reader, $leaf, $values, $jsonValues, $namedCount, $leafTagKey);
 			if ($text !== '') {
-				$this->addValue($values, $leaf, $text);
+				if (!$leafOverLimit) {
+					$this->addValue($values, $leaf, $text);
+				}
 				if ($leafNameAttr !== '') {
 					// общий ключ тега: warehouse
 					$this->addValue($values, $this->makeKey([ProfilesHelper::transliterate($leafTag)]), $text);
@@ -1080,18 +1167,25 @@ class FastXmlReader {
 	 * Сбор значений вложенного элемента (reader стоит на его START_ELEMENT).
 	 * Текст элемента сохраняется под ключом prefix, вложенные теги — prefix_Тег
 	 * (+ атрибуты как prefix_тег_attrимя, имя атрибута сохраняется как в XML).
-	 * Элементы с атрибутом name формируют ключи от имени тега:
-	 * <warehouse name="Самара" unit="шт">5</warehouse> ->
-	 *   warehouse (текст), warehouse_samara (текст), warehouse_samara_unit (атрибут);
+	 * Дополнительно для каждого вложенного тега формируются динамические ключи
+	 * вида путь_тег@атрибут (все атрибуты, включая name) — структурный префикс
+	 * пути как у обычных ключей ($genericPrefix):
+	 * <offer><warehouse name="Самара" unit="шт">5</warehouse> (лист offer) ->
+	 *   offer_warehouse (структурный тег), warehouse (общий тег), warehouse_samara (текст),
+	 *   warehouse_samara_unit (атрибут), offer_warehouse@name, offer_warehouse@unit;
 	 * каждый такой элемент добавляется в $jsonValues[тег] для агрегата warehouse_json.
+	 * Динамические ключи именованных элементов (warehouse_samara*) ограничены
+	 * maxRepeats на тег в строке: элементы сверх лимита дают значения только
+	 * в общие ключи (warehouse, offer_warehouse@*) и JSON-агрегат.
 	 * Возвращает текст самого элемента; reader после — на узле после закрывающего тега.
 	 */
-	protected function collectElement(\XMLReader $reader, string $prefix, array &$values, array &$jsonValues = []): string
+	protected function collectElement(\XMLReader $reader, string $prefix, array &$values, array &$jsonValues = [], array &$namedCount = [], string $genericPrefix = ''): string
 	{
 		$name = $reader->localName;
 		$text = '';
 		$depth = 0; // одноименные вложенные теги
 		if ($reader->isEmptyElement) {
+			// самозакрытый вложенный элемент — атрибуты уже собраны вызывающим кодом
 			$reader->read();
 			return $text;
 		}
@@ -1114,13 +1208,20 @@ class FastXmlReader {
 			if ($type === \XMLReader::ELEMENT) {
 				$childName = $reader->localName;
 				$childPrefix = $this->makeKey([$prefix, $childName]);
+				// структурный ключ тега (как у обычных колонок: offer_warehouse) —
+				// для динамических ключей тег@атрибут и подсказок UI
+				$childTagKey = $genericPrefix !== ''
+					? $this->makeKey([$genericPrefix, $childName])
+					: $this->makeKey([$childName]);
 				$nameAttr = '';
 				$childAttrs = []; // атрибуты кроме name: [имя => значение]
+				$childGeneric = []; // все атрибуты (для динамических ключей тег@атрибут)
 				if ($reader->hasAttributes) {
 					while ($reader->moveToNextAttribute()) {
 						$attrName = $reader->localName;
 						if ($attrName === '' || $attrName === 'xmlns') continue;
-						if ($attrName === 'name') {
+						$childGeneric[$attrName] = (string)$reader->value;
+						if ($attrName === $this->nameAttr) {
 							// <param name="длина">10</param> -> ключ param_dlina
 							$nameAttr = trim((string)$reader->value);
 							continue;
@@ -1129,30 +1230,53 @@ class FastXmlReader {
 					}
 					$reader->moveToElement();
 				}
-				if ($nameAttr !== '') {
-					// именованный элемент: ключи формируются от имени тега (без префикса родителя)
-					$childPrefix = $this->makeKey([ProfilesHelper::transliterate($childName), ProfilesHelper::transliterate($nameAttr)]);
-					if ($this->collectNames) {
-						$this->namesMap[$childPrefix] = $nameAttr;
+				foreach ($childGeneric as $attrName => $attrValue) {
+					// динамические ключи вида offer_warehouse@name, offer_warehouse@unit
+					$this->addValue($values, $childTagKey.'@'.$attrName, $attrValue);
+				}
+				if ($this->collectNames) {
+					// наблюдаемые атрибуты тега — для подсказок динамических колонок в UI
+					$this->tagAttrs[$childTagKey] = $this->tagAttrs[$childTagKey] ?? [];
+					foreach ($childGeneric as $attrName => $attrValue) {
+						if (!in_array($attrName, $this->tagAttrs[$childTagKey], true)) {
+							$this->tagAttrs[$childTagKey][] = $attrName;
+						}
 					}
+				}
+			if ($nameAttr !== '') {
+				// именованный элемент: ключи формируются от имени тега (без префикса родителя)
+				$childPrefix = $this->makeKey([ProfilesHelper::transliterate($childName), ProfilesHelper::transliterate($nameAttr)]);
+				// динамические ключи сверх лимита не формируются;
+				// пользовательские колонки (forcedKeys) формируются всегда
+				$namedOverLimit = $this->isNamedOverLimit($childTagKey, $childPrefix, $namedCount);
+				if ($this->collectNames) {
+					$this->namesMap[$childPrefix] = $nameAttr;
+					// наблюдаемое название именованного элемента (для подсказок UI)
+					$this->recordTagName($childTagKey, $nameAttr, array_keys($childGeneric));
+				}
+				if (!$namedOverLimit) {
 					foreach ($childAttrs as $attrName => $attrValue) {
 						// <warehouse name="Самара" unit="шт"> -> warehouse_samara_unit
 						$this->addValue($values, $this->makeKey([$childPrefix, $attrName], true), $attrValue);
 					}
-				} else {
-					foreach ($childAttrs as $attrName => $attrValue) {
-						$this->addValue($values, $this->makeKey([$childPrefix, $attrName], true), $attrValue);
-					}
 				}
-				$childText = $this->collectElement($reader, $childPrefix, $values, $jsonValues);
-				if ($this->readerEof) {
-					// EOF внутри вложенного элемента: reader не сдвинулся —
-					// дальше читать нечего (иначе вечный цикл на stale-узле)
-					break;
+			} else {
+				$namedOverLimit = false;
+				foreach ($childAttrs as $attrName => $attrValue) {
+					$this->addValue($values, $this->makeKey([$childPrefix, $attrName], true), $attrValue);
 				}
-				if ($childText !== '') {
+			}
+			$childText = $this->collectElement($reader, $childPrefix, $values, $jsonValues, $namedCount, $childTagKey);
+			if ($this->readerEof) {
+				// EOF внутри вложенного элемента: reader не сдвинулся —
+				// дальше читать нечего (иначе вечный цикл на stale-узле)
+				break;
+			}
+			if ($childText !== '') {
+				if (!$namedOverLimit) {
 					$this->addValue($values, $childPrefix, $childText);
-					if ($nameAttr !== '') {
+				}
+				if ($nameAttr !== '') {
 						// общий ключ тега: все значения именованных элементов warehouse
 						$this->addValue($values, $this->makeKey([ProfilesHelper::transliterate($childName)]), $childText);
 						// объект для JSON-агрегата: {"name":"Самара","unit":"шт","value":5}
@@ -1185,6 +1309,68 @@ class FastXmlReader {
 			}
 		}
 		return trim($text);
+	}
+
+	/**
+	 * Наблюдаемые атрибуты по тегам (тег => [имена атрибутов]) — заполняется
+	 * при чтении шапки (readSheetsHead); используется для подсказок
+	 * динамических колонок (тег@атрибут) в UI шага 3.
+	 */
+	public function getTagAttrs(): array
+	{
+		return $this->tagAttrs;
+	}
+
+	/**
+	 * Наблюдаемые названия именованных элементов по тегам — заполняется
+	 * при чтении шапки (readSheetsHead): тег => [транслит названия =>
+	 * ['NAME' => исходное название, 'ATTRS' => [имена атрибутов экземпляра]]].
+	 * Используется для подсказок динамических колонок значений
+	 * (param_dlina, param_nominalnoe_napryazhenie_unit) в UI шага 3.
+	 */
+	public function getTagNames(): array
+	{
+		return $this->tagNames;
+	}
+
+	/**
+	 * Регистрация экземпляра именованного элемента (только при чтении шапки):
+	 * транслит названия -> исходное название + список атрибутов экземпляра.
+	 */
+	protected function recordTagName(string $tagKey, string $nameValue, array $attrNames): void
+	{
+		if (!$this->collectNames) return;
+		$nameValue = trim($nameValue);
+		if ($nameValue === '') return;
+		$trans = ProfilesHelper::transliterate($nameValue);
+		if ($trans === '') return;
+		if (!isset($this->tagNames[$tagKey][$trans])) {
+			$this->tagNames[$tagKey][$trans] = ['NAME' => $nameValue, 'ATTRS' => []];
+		}
+		foreach ($attrNames as $attrName) {
+			if ($attrName === '' || !in_array($attrName, $this->tagNames[$tagKey][$trans]['ATTRS'], true)) {
+				$this->tagNames[$tagKey][$trans]['ATTRS'][] = $attrName;
+			}
+		}
+	}
+
+	/**
+	 * Проверка лимита динамических ключей именованных элементов (maxRepeats):
+	 * при чтении шапки лимит действует на весь union шапки (первые N ключей
+	 * тега по всем сканируемым элементам — иначе колонки листа забиваются
+	 * сотнями param_*), при построчном чтении — на каждую строку отдельно.
+	 * Пользовательские колонки (forcedKeys) лимит не учитывают.
+	 */
+	protected function isNamedOverLimit(string $tagKey, string $namedKey, array &$namedCount): bool
+	{
+		if ($this->collectNames) {
+			$this->headNamedCount[$tagKey] = ($this->headNamedCount[$tagKey] ?? 0) + 1;
+			return $this->headNamedCount[$tagKey] > $this->maxRepeats
+				&& !isset($this->forcedKeys[$namedKey]);
+		}
+		$namedCount[$tagKey] = ($namedCount[$tagKey] ?? 0) + 1;
+		return $namedCount[$tagKey] > $this->maxRepeats
+			&& !isset($this->forcedKeys[$namedKey]);
 	}
 
 	/**

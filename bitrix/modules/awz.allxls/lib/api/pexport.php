@@ -4,6 +4,8 @@ namespace Awz\Allxls\Api;
 use Bitrix\Main\Loader;
 use Bitrix\Main\Localization\Loc;
 use Awz\Allxls\Tables\ProfilesTable;
+use Awz\Allxls\Tables\RunLogTable;
+use Awz\Allxls\Tables\RunHitTable;
 use Awz\Allxls\Access\AccessController;
 use Awz\Allxls\Access\Custom\ActionDictionary;
 use Awz\Allxls\Services\ExportBase;
@@ -36,6 +38,8 @@ use PhpOffice\PhpSpreadsheet\Cell\Coordinate;
  */
 class Pexport extends \Bitrix\Main\Engine\Controller {
 
+    use Utf8ErrorTrait;
+
     /** @var array накопительная статистика */
     protected array $processStats = [];
     /** @var array список ошибок */
@@ -46,6 +50,18 @@ class Pexport extends \Bitrix\Main\Engine\Controller {
     protected int $hitRows = 0;
     /** @var float время старта хита (для unaccounted) */
     protected float $hitStartedAt = 0;
+
+    /** @var int запись журнала запусков cron-прогона (передается Runner'ом) */
+    protected int $runLogId = 0;
+
+    /**
+     * История запусков: привязка хитов к записи прогона (Runner).
+     * @param int $id
+     */
+    public function setRunLogId(int $id): void
+    {
+        $this->runLogId = $id;
+    }
 
     /**
      * Накопление тайминга этапа хита (ключ → сек).
@@ -1136,7 +1152,26 @@ class Pexport extends \Bitrix\Main\Engine\Controller {
         $settings['EXPORT_ROTATION_DAILY'] = min(31, max(0, $rotationDaily));
         $settings['EXPORT_ROTATION_HOURLY'] = min(48, max(0, $rotationHourly));
         ProfilesTable::update($id, ['SETTINGS' => $settings]);
-        return ['saved' => true];
+        return ['finished' => true, 'file_url' => $this->fileUrl((string)($process['FILE'] ?? ''))];
+    }
+
+    /**
+     * История запусков: остановка ручного экспорта из интерфейса
+     * (кнопка «Остановить») — активный прогон помечается статусом pause.
+     *
+     * @param int $id
+     * @return bool
+     */
+    public function runPauseAction(int $id = 0): bool
+    {
+        Loader::includeModule('awz.allxls');
+        if (!AccessController::can(0, ActionDictionary::ACTION_EXPORT_EDIT)) {
+            return false;
+        }
+        if ($id <= 0) {
+            return false;
+        }
+        return RunLogTable::pauseLatest($id);
     }
 
     /**
@@ -1160,6 +1195,11 @@ class Pexport extends \Bitrix\Main\Engine\Controller {
         // событие финализации экспорта (до записи состояния в профиль)
         $this->fireExportFinishEvent($id, $settings);
         ProfilesTable::update($id, ['SETTINGS' => $settings]);
+        // история запусков: «Завершить» вручную закрывает активный/приостановленный
+        // прогон (Runner сам закрывает свою запись — CLI-вызовы не трогаем)
+        if (PHP_SAPI !== 'cli') {
+            RunLogTable::finalizeActive($id, RunLogTable::STATUS_DONE);
+        }
         return ['finished' => true, 'file_url' => $this->fileUrl((string)($process['FILE'] ?? ''))];
     }
 
@@ -1223,6 +1263,21 @@ class Pexport extends \Bitrix\Main\Engine\Controller {
 
         // профиль, выполняемый cron-процессом, может обрабатываться только самим cron
         if (!$this->cronRunGuard($id, $fromCron === 'Y')) return null;
+
+        // история запусков: ручной запуск (не cron) — старт прогона;
+        // продолжение прерванного прогона — активная запись уже есть
+        $manualRunLogId = 0;
+        if ($fromCron !== 'Y' && $id > 0) {
+            if ($reset) {
+                $manualRunLogId = RunLogTable::logStart($id, 'export', 'manual', RunLogTable::STATUS_RUN);
+            } else {
+                $manualRunLogId = RunLogTable::latestActive($id);
+            }
+        }
+        $runLogId = ($manualRunLogId > 0) ? $manualRunLogId : $this->runLogId;
+
+        // история хитов: запись на каждый вызов экспорта (шаг прогона)
+        $hitLog = RunHitTable::logHitStart($runLogId, $id, 'export');
 
         $profile = $this->getProfile($id);
         if ($profile === null) return null;
@@ -1292,6 +1347,8 @@ class Pexport extends \Bitrix\Main\Engine\Controller {
         if ($reset) {
             $state = [];
         }
+        // обработано строк на старте хита (для дельты шага в истории хитов)
+        $hitRowsBase = (int)($state['PROCESSED'] ?? 0);
         // маркер cron-запуска (CLI): интерфейс показывает «выгрузка на crontab»
         $source = ($fromCron === 'Y') ? 'cron' : (string)($state['SOURCE'] ?? '');
         // heartbeat cron-процесса (для детекта падения cron, 3 мин без обновления)
@@ -1321,12 +1378,13 @@ class Pexport extends \Bitrix\Main\Engine\Controller {
         }
         if (!in_array($fileExt, ['csv', 'xlsx', 'json', 'xml'], true)) $fileExt = 'xlsx';
         $finalPath = (string)($settings['FILE_PATH'] ?? '');
-        // путь выгрузки — только каталог /upload/awz.allxls/ и расширение
-        // из allowlist (защита от перезаписи произвольных файлов);
-        // иначе — штатный путь по умолчанию
+        // путь выгрузки — только каталог <upload>/awz.allxls/ (upload может
+        // быть символической ссылкой/вне document root, upload_dir —
+        // кастомный) и расширение из allowlist (защита от перезаписи
+        // произвольных файлов); иначе — штатный путь по умолчанию
         if ($finalPath === ''
             || strpos($finalPath, '..') !== false
-            || strpos($finalPath, '/upload/awz.allxls/') !== 0
+            || strpos($finalPath, ProfilesHelper::getUploadDirRel().'/awz.allxls/') !== 0
             || !in_array(strtolower(pathinfo($finalPath, PATHINFO_EXTENSION)), ['csv', 'xlsx', 'json', 'xml'], true)) {
             $finalPath = $relDir.'profile_'.$id.'.'.$fileExt;
         }
@@ -1564,24 +1622,25 @@ class Pexport extends \Bitrix\Main\Engine\Controller {
                         }
                     } else {
                         // существующий файл: курсор записи — в конец;
-                        // ремонт хвоста после обрыва хита (незавершенная строка
-                        // без \n) — откат к последнему переводу строки
+                        // ремонт хвоста после обрыва хита: строки многострочные
+                        // (тег элемента на своей строке) — откат к последнему
+                        // ЗАКРЫТОМУ </item> (плюс перевод строки)
                         fseek($xmlHandle, 0, SEEK_END);
                         $size = (int)fstat($xmlHandle)['size'];
                         $scan = min(65536, $size - 1);
                         if ($scan > 0) {
                             fseek($xmlHandle, $size - $scan);
                             $tail = fread($xmlHandle, $scan);
-                            $nl = strrpos($tail, "\n");
-                            if ($nl === false) {
-                                // целостный хвост не найден — начинаем заново
+                            $itemEnd = strrpos($tail, '</'.$xmlItemTag.'>');
+                            if ($itemEnd === false) {
+                                // целостный элемент не найден — начинаем заново
                                 ftruncate($xmlHandle, 0);
                                 fseek($xmlHandle, 0);
                                 if (!$jsonTemplateMode) {
                                     fwrite($xmlHandle, '<?xml version="1.0" encoding="UTF-8"?>'."\n<items>\n");
                                 }
                             } else {
-                                $keep = $size - $scan + $nl + 1;
+                                $keep = $size - $scan + $itemEnd + strlen('</'.$xmlItemTag.'>');
                                 if ($keep < $size) {
                                     ftruncate($xmlHandle, $keep);
                                 }
@@ -1687,6 +1746,22 @@ class Pexport extends \Bitrix\Main\Engine\Controller {
                 ]);
 
                 if (!$rows) {
+                    // страховка от ложного завершения: пустая порция при
+                    // активном курсоре может быть сбоем запроса, а не концом
+                    // листа — перепроверяем независимым запросом на 1 запись.
+                    // Запись есть → сбой: хит завершается ошибкой (без done,
+                    // файл не финализируется, cron продолжит с места обрыва)
+                    if ((int)$lastId > 0) {
+                        $verifyRows = $service->getElements(
+                            (string)$entityId, $lastId, 1, ['ID'], $exportFilter
+                        );
+                        if ($verifyRows) {
+                            throw new \RuntimeException(
+                                'Выборка вернула пустую порцию при активном курсоре (lastId='.(int)$lastId
+                                .'), но записи в источнике есть — сбой запроса, экспорт не завершен'
+                            );
+                        }
+                    }
                     // лист закончился: финализируем его JSON-файл и идем дальше
                     if ($isJson && is_resource($jsonHandle)) {
                         $this->jsonFinalizePart($jsonHandle);
@@ -1912,7 +1987,7 @@ class Pexport extends \Bitrix\Main\Engine\Controller {
                             // ремонтировать хвост); имя тега = имя листа,
                             // тег/атрибут/формат текста — опции колонки
                             // XML_TAG, XML_ATTR_FIELD/XML_VALUE_FIELD, XML_TEXT_MODE
-                            $xmlRow = '<'.$xmlItemTag.'>';
+                            $xmlRow = '<'.$xmlItemTag.">\n";
                             $xmlSkipRow = false;
                             foreach ($activeColumns as $idx => $column) {
                                 if (isset($skipCols[$idx])) {
@@ -1927,7 +2002,7 @@ class Pexport extends \Bitrix\Main\Engine\Controller {
                                         $xmlSkipRow = true;
                                         break;
                                     }
-                                    $xmlRow .= $res['html'];
+                                    $xmlRow .= $res['html']."\n";
                                     continue;
                                 }
                                 $key = $this->jsonKeys[$idx] ?? ('col'.($idx + 1));
@@ -1940,7 +2015,7 @@ class Pexport extends \Bitrix\Main\Engine\Controller {
                                     $service,
                                     $fileFields,
                                     $picModes
-                                );
+                                )."\n";
                             }
                             if ($xmlSkipRow) {
                                 // правило слота дало пропуск — строка не пишется
@@ -2173,10 +2248,14 @@ class Pexport extends \Bitrix\Main\Engine\Controller {
             if ($done && is_file($absPath)) {
                 $finalAbs = \Bitrix\Main\Application::getDocumentRoot().$finalPath;
                 // финальный путь — только выделенный каталог выгрузок
-                // /upload/awz.allxls/ (realpath + префикс) и расширение
-                // из allowlist; при нарушении — файл остается во временном
-                // каталоге, выгрузка отдается из него
-                $allowedDir = realpath(\Bitrix\Main\Application::getDocumentRoot().'/upload/awz.allxls');
+                // <upload>/awz.allxls/ (realpath + префикс; upload может быть
+                // символической ссылкой/вне document root, upload_dir —
+                // кастомный) и расширение из allowlist; при нарушении — файл
+                // остается во временном каталоге, выгрузка отдается из него
+                $allowedDir = realpath(ProfilesHelper::getUploadDirReal().'/awz.allxls');
+                if ($allowedDir === false) {
+                    $allowedDir = str_replace('\\', '/', ProfilesHelper::getUploadDirReal().'/awz.allxls');
+                }
                 $finalDirReal = realpath(dirname($finalAbs));
                 $finalExt = strtolower(pathinfo($finalAbs, PATHINFO_EXTENSION));
                 $finalCheck = $finalDirReal !== false
@@ -2258,6 +2337,27 @@ class Pexport extends \Bitrix\Main\Engine\Controller {
                     ? min(99, (int)floor($processed * 100 / $total))
                     : 0;
             }
+
+            // история запусков: прогресс/завершение ручного прогона
+            if ($manualRunLogId > 0) {
+                RunLogTable::logProgress(
+                    $manualRunLogId,
+                    (float)($this->processStats['Прогресс, %'] ?? 0),
+                    (int)$processed,
+                    (int)$total,
+                    is_array($this->processErrors) ? count($this->processErrors) : 0,
+                    !empty($done)
+                );
+            }
+
+            // история хитов: итог текущего шага
+            RunHitTable::logHitEnd(
+                $hitLog['id'],
+                (float)($this->processStats['Прогресс, %'] ?? 0),
+                max(0, (int)$processed - $hitRowsBase),
+                is_array($this->processErrors) ? count($this->processErrors) : 0,
+                !empty($done)
+            );
 
             return [
                 'processed' => $processed,

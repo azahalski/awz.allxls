@@ -66,6 +66,13 @@
                 // профиль инфоблока: свойства инфоблока (диалог Битрикса)
                 group.setAttribute('label', 'Создать новое свойство');
                 group.setAttribute('data-awz-new-prop', 'Y');
+                // автоматический режим: найти свойство по коду из заголовка
+                // колонки или создать свойство типа «Строка» (без диалога)
+                var autoOpt = document.createElement('option');
+                autoOpt.value = '__auto:S';
+                autoOpt.textContent = 'Строка (найти или создать)';
+                autoOpt.title = 'Ищет свойство по коду из заголовка колонки; если его нет — создает свойство типа «Строка» и подставляет в сопоставление';
+                group.appendChild(autoOpt);
                 Object.keys(NEW_PROP_TYPES).forEach(function (code) {
                     var opt = document.createElement('option');
                     opt.value = '__new:' + code;
@@ -76,6 +83,11 @@
                 // профиль highload-блока: UF-поля (создание по API)
                 group.setAttribute('label', 'Создать новое поле');
                 group.setAttribute('data-awz-new-prop', 'Y');
+                var ufAutoOpt = document.createElement('option');
+                ufAutoOpt.value = '__ufauto:S';
+                ufAutoOpt.textContent = 'Строка (найти или создать)';
+                ufAutoOpt.title = 'Ищет поле по коду из заголовка колонки; если его нет — создает поле типа «Строка» и подставляет в сопоставление';
+                group.appendChild(ufAutoOpt);
                 Object.keys(NEW_UF_TYPES).forEach(function (code) {
                     var opt = document.createElement('option');
                     opt.value = '__ufnew:' + code;
@@ -120,8 +132,16 @@
         onMapSelectChange: function (select) {
             if (select.__awzNewPropLock) return;
             var val = BX.util.trim(select.value || '');
+            if (val.indexOf('__ufauto:') === 0) {
+                this.onUfAutoSelectChange(select, val.substring('__ufauto:'.length));
+                return;
+            }
             if (val.indexOf('__ufnew:') === 0) {
                 this.onUfSelectChange(select, val.substring('__ufnew:'.length));
+                return;
+            }
+            if (val.indexOf('__auto:') === 0) {
+                this.onAutoSelectChange(select, val.substring('__auto:'.length));
                 return;
             }
             if (val.indexOf('__new:') !== 0) return;
@@ -153,6 +173,104 @@
             askName(function (name) {
                 if (name === '') return;
                 self.openNewPropDialog(type, name, select);
+            });
+        },
+
+        /**
+         * Автоматический режим (инфоблок): свойство ищется по коду из
+         * заголовка колонки; если его нет — создается по API тип «Строка»
+         * (без диалога) и подставляется в сопоставление.
+         */
+        onAutoSelectChange: function (select, type) {
+            if (select.__awzNewPropLock) return;
+            select.__awzNewPropLock = true;
+            setTimeout(function () { select.__awzNewPropLock = false; }, 300);
+
+            // сбрасываем выбор (псевдозначение не сохраняется в сопоставление)
+            select.value = '';
+            if (window.jQuery && window.jQuery.fn && window.jQuery.fn.select2) {
+                window.jQuery(select).val('').trigger('change');
+            }
+
+            var self = this;
+            var name = this.getColumnHeader(select);
+            if (name === '') {
+                this.notify('Не удалось определить название колонки для автосоздания свойства', 'error');
+                return;
+            }
+            var code = this.normalizePropCode(name);
+            if (code === '') {
+                this.notify('Не удалось сформировать код свойства из названия "' + name + '"', 'error');
+                return;
+            }
+            var mapKey = '';
+            var wrap = select.closest ? select.closest('[data-col-maps]') : null;
+            if (wrap) mapKey = wrap.getAttribute('data-col-maps') || '';
+            this.__pendingNewProp = {mapKey: mapKey, code: code, name: name};
+
+            // сначала ищем существующее свойство по коду или названию
+            BX.ajax.runAction('awz:allxls.api.profiles.propertycheck', {
+                data: {iblockId: this.iblockId, code: code, name: name}
+            }).then(function (response) {
+                var prop = response.data && response.data.property;
+                if (prop) {
+                    self.notify('Найдено свойство "' + prop.NAME + '" (' + prop.CODE + ')', 'success');
+                    self.waitForNewPropSelection(prop.CODE);
+                } else {
+                    self.createNewPropProperty(self.iblockId, name, code, type || 'S');
+                }
+            }, function () {
+                // проверка недоступна — создаем (экшен idempotent по коду)
+                self.createNewPropProperty(self.iblockId, name, code, type || 'S');
+            });
+        },
+
+        /**
+         * Автоматический режим (highload-блок): UF-поле ищется по коду из
+         * заголовка колонки; если его нет — создается по API тип «Строка».
+         */
+        onUfAutoSelectChange: function (select, type) {
+            if (select.__awzNewPropLock) return;
+            select.__awzNewPropLock = true;
+            setTimeout(function () { select.__awzNewPropLock = false; }, 300);
+
+            // сбрасываем выбор (псевдозначение не сохраняется в сопоставление)
+            select.value = '';
+            if (window.jQuery && window.jQuery.fn && window.jQuery.fn.select2) {
+                window.jQuery(select).val('').trigger('change');
+            }
+
+            var self = this;
+            var name = this.getColumnHeader(select);
+            if (name === '') {
+                this.notify('Не удалось определить название колонки для автосоздания поля', 'error');
+                return;
+            }
+            var code = this.normalizePropCode(name);
+            if (code === '') {
+                this.notify('Не удалось сформировать код поля из названия "' + name + '"', 'error');
+                return;
+            }
+            var hlblockId = parseInt(this.hlblockId, 10) || 0;
+            var mapKey = '';
+            var wrap = select.closest ? select.closest('[data-col-maps]') : null;
+            if (wrap) mapKey = wrap.getAttribute('data-col-maps') || '';
+            this.__pendingNewProp = {mapKey: mapKey, code: code, name: name, uf: true};
+
+            // сначала ищем существующее поле по коду
+            BX.ajax.runAction('awz:allxls.api.profiles.ufcheck', {
+                data: {hlblockId: hlblockId, code: code}
+            }).then(function (response) {
+                var field = response.data && response.data.field;
+                if (field) {
+                    self.notify('Найдено поле "' + (field.EDIT_FORM_LABEL || name) + '" (' + (field.FIELD_NAME || 'UF_' + code) + ')', 'success');
+                    self.waitForNewPropSelection(code);
+                } else {
+                    self.createUfField(hlblockId, name, code, type || 'S', 0, select);
+                }
+            }, function () {
+                // проверка недоступна — создаем (экшен idempotent по коду)
+                self.createUfField(hlblockId, name, code, type || 'S', 0, select);
             });
         },
 

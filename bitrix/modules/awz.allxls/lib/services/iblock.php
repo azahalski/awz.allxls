@@ -100,6 +100,7 @@ class iblock implements Base
         unset($fields['SYSTEM']);
         unset($fields['CATALOG']);
         unset($fields['PROPERTY_MULTI']);
+        unset($fields['PROPERTY_FILEHASH']);
         unset($system['SEARCH_UPDATE']);
 
         // PROPERTY_VALUES: у множественных свойств ядро ждет массив значений —
@@ -178,6 +179,9 @@ class iblock implements Base
         // по текущим значениям элемента перед записью
         $multiModes = $fields['PROPERTY_MULTI'] ?? [];
         unset($fields['PROPERTY_MULTI']);
+        // алгоритмы дедупликации изображений F-свойств (PROPERTY_XXX_FILEHASH)
+        $fileHashes = is_array($fields['PROPERTY_FILEHASH'] ?? null) ? $fields['PROPERTY_FILEHASH'] : [];
+        unset($fields['PROPERTY_FILEHASH']);
 
         // обновление вхолостую не нужно: нет ни полей элемента (кроме IBLOCK_ID),
         // ни непустых свойств, ни каталожных данных, ни разделов —
@@ -188,7 +192,7 @@ class iblock implements Base
             if ($multiModes) {
                 // append/delete: новые значения объединяются с текущими
                 // значениями множественных свойств элемента
-                $properties = $this->mergeMultiProperties((int)$id, (int)$entityId, $properties, $multiModes);
+                $properties = $this->mergeMultiProperties((int)$id, (int)$entityId, $properties, $multiModes, $fileHashes);
             }
             foreach ($properties as $propCode => $propValue) {
                 if ($propValue === '' || $propValue === null) continue;
@@ -896,6 +900,7 @@ class iblock implements Base
         $createEnums = [];
         $delims = [];
         $multiModes = [];
+        $fileHashes = [];
         $sectionCreate = 'Y';
         $sectionLevelDelim = '/';
         $sectionValuesDelim = '';
@@ -928,6 +933,13 @@ class iblock implements Base
                 // режим сохранения множественного свойства (из настроек
                 // сопоставления): PROPERTY_XXX_MULTI => ''|append|delete
                 $multiModes[strtoupper((string)$m[1])] = (string)$value;
+                continue;
+            }
+            if (preg_match('/^PROPERTY_(.+)_FILEHASH$/', (string)$key, $m)) {
+                // алгоритм дедупликации изображений свойства типа F (из
+                // настроек сопоставления): PROPERTY_XXX_FILEHASH =>
+                // ''|path (md5 URL)|i|wo_name|wo_size|path_sizes|md5
+                $fileHashes[strtoupper((string)$m[1])] = strtolower(trim((string)$value));
                 continue;
             }
             if ($key === 'IBLOCK_SECTION_CREATE') {
@@ -968,11 +980,16 @@ class iblock implements Base
         }
 
         if ($properties) {
-            $prepared['PROPERTY_VALUES'] = $this->formatProperties((int)($prepared['IBLOCK_ID'] ?? 0), $properties, $binds, $createEnums, $delims, $multiModes, $elementId);
+            $prepared['PROPERTY_VALUES'] = $this->formatProperties((int)($prepared['IBLOCK_ID'] ?? 0), $properties, $binds, $createEnums, $delims, $multiModes, $elementId, $fileHashes);
             if ($multiModes) {
                 // режимы множественных свойств (append/delete) — используются
                 // в updateElement для merge с текущими значениями элемента
                 $prepared['PROPERTY_MULTI'] = $multiModes;
+            }
+            if ($fileHashes) {
+                // алгоритмы дедупликации изображений F-свойств — используются
+                // в updateElement для merge append/delete
+                $prepared['PROPERTY_FILEHASH'] = $fileHashes;
             }
         }
         // файловые поля элемента: путь/URL -> CFile::MakeFileArray, 'false' -> удаление
@@ -1047,6 +1064,32 @@ class iblock implements Base
             // задан только родительский раздел — он же становится разделом элемента
             $prepared['IBLOCK_SECTION'] = $sectionParentId;
             $prepared['IBLOCK_SECTION_LIST'] = [$sectionParentId];
+        }
+        // CATEGORY_BIND — привязки категорий файла к разделам инфоблока
+        // (шаг 3, дерево категорий, SETTINGS.CAT_TREE.BIND): значение —
+        // список ID разделов (уже привязанных к categoryId строки).
+        // Применяется как прямой ID без резолва по названиям; явное
+        // сопоставление поля «Раздел» имеет приоритет (IBLOCK_SECTION
+        // не перезаписывается), разделы добавляются в общий список
+        if (array_key_exists('CATEGORY_BIND', $prepared)) {
+            $bindIds = [];
+            foreach ((array)$prepared['CATEGORY_BIND'] as $bindId) {
+                $bindId = (int)$bindId;
+                if ($bindId > 0 && !in_array($bindId, $bindIds, true)) {
+                    $bindIds[] = $bindId;
+                }
+            }
+            unset($prepared['CATEGORY_BIND']);
+            if ($bindIds) {
+                if (!isset($prepared['IBLOCK_SECTION'])) {
+                    $prepared['IBLOCK_SECTION'] = (int)$bindIds[0];
+                }
+                $existingBindList = is_array($prepared['IBLOCK_SECTION_LIST'] ?? null)
+                    ? $prepared['IBLOCK_SECTION_LIST'] : [];
+                $prepared['IBLOCK_SECTION_LIST'] = array_values(array_unique(
+                    array_merge($existingBindList, $bindIds)
+                ));
+            }
         }
         // поле CATEGORY_PATH («Путь разделов из categoryId»): значение — путь
         // категорий из XML (вложенность '|', несколько путей через ';') —
@@ -1159,6 +1202,71 @@ class iblock implements Base
     private static array $fileExternalIdCache = [];
 
     /**
+     * Ключ дедупликации изображения (EXTERNAL_ID файла) по режиму
+     * IMAGES_CHECK_PARAMS из настроек сопоставления F-свойства:
+     *  - '' / 'path' (по умолчанию) — md5 исходного URL/пути
+     *    (для проверки совпадения качать файл не требуется);
+     *  - 'md5' — 'md5file_' + md5 содержимого файла (md5_file(tmp_name));
+     *  - 'i' — 'i_' + md5(serialize(ширина, высота, имя без суффикса
+     *    __imp\d+imp__, размер)) — требуется скачанный файл;
+     *  - 'wo_name' — md5(serialize(ширина, высота, размер)) — имя исключено;
+     *  - 'wo_size' — md5(serialize(ширина, высота, имя без суффикса)) —
+     *    без размера;
+     *  - 'path_sizes' — md5(serialize(ширина, высота, исходный путь)).
+     * Для режимов, требующих габаритов/содержимого, в $fileArray передается
+     * результат CFile::MakeFileArray (файл уже скачан вызывающим кодом).
+     *
+     * @param string $mode режим ('' — md5 пути)
+     * @param string $path исходный путь/URL
+     * @param array|null $fileArray скачанный файл (MakeFileArray), null — не требуется
+     * @return string ключ дедупликации ('' — не удалось вычислить)
+     */
+    protected function imageDedupKey(string $mode, string $path, ?array $fileArray = null): string
+    {
+        $mode = strtolower(trim($mode));
+        if ($mode === '' || $mode === 'path') {
+            return md5($path);
+        }
+        if ($fileArray === null) {
+            return '';
+        }
+        $tmp = (string)($fileArray['tmp_name'] ?? '');
+        if ($mode === 'md5') {
+            if ($tmp === '' || !is_file($tmp)) {
+                return '';
+            }
+            $hash = md5_file($tmp);
+            return $hash !== false ? 'md5file_' . $hash : '';
+        }
+        // габариты/размер — из скачанного файла
+        $width = 0;
+        $height = 0;
+        $size = 0;
+        if ($tmp !== '' && is_file($tmp)) {
+            $size = (int)@filesize($tmp);
+            $info = @getimagesize($tmp);
+            if (is_array($info)) {
+                $width = (int)$info[0];
+                $height = (int)$info[1];
+            }
+        }
+        // имя без служебного суффикса __imp<число>imp__
+        $name = (string)($fileArray['name'] ?? '');
+        $nameClean = preg_replace('/__imp\d+imp__$/u', '', $name);
+        switch ($mode) {
+            case 'wo_name':
+                return md5(serialize([$width, $height, $size]));
+            case 'wo_size':
+                return md5(serialize([$width, $height, $nameClean]));
+            case 'path_sizes':
+                return md5(serialize([$width, $height, $path]));
+            case 'i':
+            default:
+                return 'i_' . md5(serialize([$width, $height, $nameClean, $size]));
+        }
+    }
+
+    /**
      * EXTERNAL_ID файла по ID (с кешем на процесс).
      *
      * @param int $fileId ID файла
@@ -1219,10 +1327,17 @@ class iblock implements Base
      * @param int $elementId ID элемента
      * @param array $prop описание свойства
      * @param array $values новые значения (пути/URL)
+     * @param string $fileHash режим дедупликации (''/'path' — md5 пути)
      * @return bool true — значения не изменились, обновлять не нужно
      */
-    protected function isPropertyFilesUnchanged(int $iblockId, int $elementId, array $prop, array $values): bool
+    protected function isPropertyFilesUnchanged(int $iblockId, int $elementId, array $prop, array $values, string $fileHash = ''): bool
     {
+        // проверка «без скачивания» возможна только для md5 пути:
+        // прочие режимы требуют вычисления ключа по файлу — значение
+        // считается измененным (файл скачается при форматировании)
+        if ($fileHash !== '' && $fileHash !== 'path') {
+            return false;
+        }
         $current = $this->getPropertyFileExternalIds($iblockId, $elementId, $prop);
         if (!$current) {
             return false; // у элемента нет файлов — значение считается измененным
@@ -1329,9 +1444,10 @@ class iblock implements Base
      * @param int $elementId ID элемента
      * @param array $prop описание свойства
      * @param array $items новые значения (пути/URL или ['VALUE'=>..,'DESCRIPTION'=>..])
+     * @param string $fileHash режим дедупликации изображений (IMAGES_CHECK_PARAMS)
      * @return array|null null — значения не изменились, свойство не трогаем
      */
-    protected function buildFilePropertyValues(int $iblockId, int $elementId, array $prop, array $items): ?array
+    protected function buildFilePropertyValues(int $iblockId, int $elementId, array $prop, array $items, string $fileHash = ''): ?array
     {
         $current = $this->getPropertyFiles($iblockId, $elementId, $prop);
         if (!$current) {
@@ -1366,7 +1482,19 @@ class iblock implements Base
             if ($path === '' || $path === 'false') {
                 continue;
             }
-            $md5 = md5($path);
+            // ключ дедупликации: ''/'path' — md5 пути (без скачивания),
+            // прочие режимы — по скачанному файлу (скачанный файл
+            // используется дальше, повторного скачивания нет)
+            $md5 = '';
+            $fileArray = null;
+            if ($fileHash === '' || $fileHash === 'path') {
+                $md5 = md5($path);
+            } else {
+                $fileArray = \CFile::MakeFileArray($path);
+                if (is_array($fileArray) && !empty($fileArray['name']) && !empty($fileArray['tmp_name'])) {
+                    $md5 = $this->imageDedupKey($fileHash, $path, $fileArray);
+                }
+            }
             $matched = null;
             foreach ($current as $c) {
                 if (isset($usedValueIds[$c['VALUE_ID']]) || $c['EXTERNAL_ID'] === '') {
@@ -1389,9 +1517,14 @@ class iblock implements Base
                     $newCount++; // изменилось описание — свойство перезаписывается
                 }
             } else {
-                $fileArray = \CFile::MakeFileArray($path);
+                if ($fileArray === null) {
+                    $fileArray = \CFile::MakeFileArray($path);
+                }
                 // битый путь/URL (нет name/tmp_name) — файл пропускается
                 if (is_array($fileArray) && !empty($fileArray['name']) && !empty($fileArray['tmp_name'])) {
+                    if ($md5 === '') {
+                        $md5 = $this->imageDedupKey($fileHash, $path, $fileArray);
+                    }
                     $fileArray['EXTERNAL_ID'] = $md5;
                     $fileArray['external_id'] = $md5;
                     $final['n' . ($newIdx++)] = ['VALUE' => $fileArray, 'DESCRIPTION' => $desc];
@@ -1417,9 +1550,10 @@ class iblock implements Base
      *
      * @param array $prop описание свойства
      * @param array $items значения (пути/URL или ['VALUE'=>..,'DESCRIPTION'=>..])
+     * @param string $fileHash режим дедупликации изображений (IMAGES_CHECK_PARAMS)
      * @return array
      */
-    protected function formatFilePropertyList(array $prop, array $items): array
+    protected function formatFilePropertyList(array $prop, array $items, string $fileHash = ''): array
     {
         $result = [];
         $idx = 0;
@@ -1444,6 +1578,22 @@ class iblock implements Base
             if ($path === '' || $path === 'false') {
                 continue;
             }
+            // режим дедупликации: ''/'path' — md5 пути (без скачивания),
+            // прочие — ключ по скачанному файлу
+            if ($fileHash !== '' && $fileHash !== 'path') {
+                $fileArray = \CFile::MakeFileArray($path);
+                if (!is_array($fileArray) || empty($fileArray['name']) || empty($fileArray['tmp_name'])) {
+                    Logger::warning('Битый URL файла пропущен', ['path' => $path]);
+                    continue;
+                }
+                $extId = $this->imageDedupKey($fileHash, $path, $fileArray);
+                if ($extId !== '') {
+                    $fileArray['EXTERNAL_ID'] = $extId;
+                    $fileArray['external_id'] = $extId;
+                }
+                $result['n' . ($idx++)] = ['VALUE' => $fileArray, 'DESCRIPTION' => $desc];
+                continue;
+            }
             $fileValue = $this->formatFileValue($path);
             if (is_array($fileValue)) {
                 $result['n' . ($idx++)] = ['VALUE' => $fileValue, 'DESCRIPTION' => $desc];
@@ -1466,9 +1616,10 @@ class iblock implements Base
      * @param array $prop описание свойства
      * @param array $values новые (уже отформатированные) значения
      * @param string $mode append|delete
+     * @param string $fileHash режим дедупликации изображений (IMAGES_CHECK_PARAMS)
      * @return array|null null — свойство не трогается
      */
-    protected function mergeFileProperties(int $elementId, int $iblockId, array $prop, array $values, string $mode): ?array
+    protected function mergeFileProperties(int $elementId, int $iblockId, array $prop, array $values, string $mode, string $fileHash = ''): ?array
     {
         $current = $this->getPropertyFiles($iblockId, $elementId, $prop);
         if ($mode === 'append') {
@@ -1514,7 +1665,19 @@ class iblock implements Base
             if (is_string($item) || is_numeric($item)) {
                 $ext = trim((string)$item);
                 if ($ext !== '' && $ext !== 'false') {
-                    $newExt[] = md5($ext);
+                    // режим дедупликации: ''/'path' — md5 пути, прочие —
+                    // ключ по скачанному файлу
+                    if ($fileHash !== '' && $fileHash !== 'path') {
+                        $fileArray = \CFile::MakeFileArray($ext);
+                        if (is_array($fileArray) && !empty($fileArray['name']) && !empty($fileArray['tmp_name'])) {
+                            $key = $this->imageDedupKey($fileHash, $ext, $fileArray);
+                            if ($key !== '') {
+                                $newExt[] = $key;
+                            }
+                        }
+                    } else {
+                        $newExt[] = md5($ext);
+                    }
                 }
             }
         }
@@ -1750,6 +1913,18 @@ class iblock implements Base
             );
             return 0;
         }
+        // журнал изменений: создание раздела импортом (откат — удаление раздела)
+        try {
+            \Awz\Allxls\Services\History::log(
+                \Awz\Allxls\Tables\HistoryTable::ACTION_SECTION_ADD,
+                \Awz\Allxls\Services\History::currentProfileId(),
+                (string)$iblockId,
+                (string)(int)$newId,
+                [],
+                ['NAME' => $name, 'CODE' => (string)($fields['CODE'] ?? ''), 'IBLOCK_SECTION_ID' => $parentId]
+            );
+        } catch (\Throwable $e) {
+        }
         return (int)$newId;
     }
 
@@ -1831,7 +2006,7 @@ class iblock implements Base
      * @param array $delims [CODE|ID => разделитель множественного значения]
      * @param array $multiModes [CODE|ID => 'replace'|'append'|'delete'] режим множественного свойства
      */
-    protected function formatProperties(int $iblockId, array $properties, array $binds = [], array $createEnums = [], array $delims = [], array $multiModes = [], int $elementId = 0): array
+    protected function formatProperties(int $iblockId, array $properties, array $binds = [], array $createEnums = [], array $delims = [], array $multiModes = [], int $elementId = 0, array $fileHashes = []): array
     {
         if ($iblockId <= 0) {
             return $properties;
@@ -1848,7 +2023,7 @@ class iblock implements Base
             $bind = $binds[strtoupper((string)$key)] ?? '';
             $createEnum = ($createEnums[strtoupper((string)$key)] ?? 'Y') !== 'N';
             $delim = (string)($delims[strtoupper((string)$key)] ?? ',');
-            $result[$key] = $this->formatPropertyValue($prop, $value, $bind, $createEnum, $delim, $multiModes[strtoupper((string)$key)] ?? 'replace', $elementId, $iblockId);
+            $result[$key] = $this->formatPropertyValue($prop, $value, $bind, $createEnum, $delim, $multiModes[strtoupper((string)$key)] ?? 'replace', $elementId, $iblockId, (string)($fileHashes[strtoupper((string)$key)] ?? ''));
         }
         return $result;
     }
@@ -1863,9 +2038,10 @@ class iblock implements Base
      * @param int $iblockId ID инфоблока
      * @param array $properties уже отформатированные PROPERTY_VALUES
      * @param array $multiModes [CODE|ID => 'append'|'delete']
+     * @param array $fileHashes [CODE|ID => режим дедупликации F-свойств]
      * @return array
      */
-    protected function mergeMultiProperties(int $id, int $iblockId, array $properties, array $multiModes): array
+    protected function mergeMultiProperties(int $id, int $iblockId, array $properties, array $multiModes, array $fileHashes = []): array
     {
         if ($id <= 0 || $iblockId <= 0 || !Loader::includeModule('iblock')) {
             return $properties;
@@ -1888,7 +2064,14 @@ class iblock implements Base
             // (VALUE = ID файла, файл не перезаливается), новые добавляются
             // ключами n0/n1..., удаление — ['del'=>'Y'] по VALUE_ID
             if ((string)($prop['PROPERTY_TYPE'] ?? '') === 'F') {
-                $properties[$code] = $this->mergeFileProperties((int)$id, (int)$iblockId, $prop, (array)$properties[$code], (string)$mode);
+                $properties[$code] = $this->mergeFileProperties(
+                    (int)$id,
+                    (int)$iblockId,
+                    $prop,
+                    (array)$properties[$code],
+                    (string)$mode,
+                    (string)($fileHashes[$code] ?? '')
+                );
                 continue;
             }
             // текущие значения через Handlers::getElementPropertyValue;
@@ -2055,6 +2238,16 @@ class iblock implements Base
     }
 
     /**
+     * Сброс кеша свойств инфоблока (вызывается после автосоздания свойства
+     * импортом): без сброса prepareFields не найдет новое свойство до конца
+     * хита и его значение молча не запишется в элемент.
+     */
+    public static function resetPropsCache(int $iblockId): void
+    {
+        unset(self::$propsCache[$iblockId]);
+    }
+
+    /**
      * Форматирование одного значения по типу свойства (с поддержкой множественных).
      *
      * @param array $prop описание свойства
@@ -2065,8 +2258,9 @@ class iblock implements Base
      * @param string $multi режим множественного свойства: replace|append|delete
      * @param int $elementId ID обновляемого элемента (0 — новый)
      * @param int $iblockId ID инфоблока (для проверки текущих файловых значений)
+     * @param string $fileHash режим дедупликации изображений F-свойства
      */
-    protected function formatPropertyValue(array $prop, $value, string $bind = '', bool $createEnum = true, string $delim = ',', string $multi = 'replace', int $elementId = 0, int $iblockId = 0)
+    protected function formatPropertyValue(array $prop, $value, string $bind = '', bool $createEnum = true, string $delim = ',', string $multi = 'replace', int $elementId = 0, int $iblockId = 0, string $fileHash = '')
     {
         // свойства пользовательского типа HTML (S:HTML): значение приходит
         // как JSON {"VALUE":..,"TYPE":..} (действие build_json) или как есть —
@@ -2116,12 +2310,12 @@ class iblock implements Base
             // текущие с новой описью обновляют DESCRIPTION;
             // если ничего не изменилось — свойство не трогается (null)
             if ((string)($prop['PROPERTY_TYPE'] ?? '') === 'F' && $elementId > 0 && $multi === 'replace') {
-                return $this->buildFilePropertyValues($iblockId, $elementId, $prop, $value);
+                return $this->buildFilePropertyValues($iblockId, $elementId, $prop, $value, $fileHash);
             }
             // тип F, элемент новый (merge с текущими невозможен):
             // replace/append — список файлов как есть, delete — удалять нечего
             if ((string)($prop['PROPERTY_TYPE'] ?? '') === 'F' && $elementId <= 0) {
-                return $multi === 'delete' ? [] : $this->formatFilePropertyList($prop, $value);
+                return $multi === 'delete' ? [] : $this->formatFilePropertyList($prop, $value, $fileHash);
             }
             $result = [];
             foreach ($value as $k => $item) {
@@ -2135,7 +2329,7 @@ class iblock implements Base
             }
             return $result;
         }
-        return $this->formatSinglePropertyValue($prop, $value, $bind, $createEnum, $elementId, $iblockId);
+        return $this->formatSinglePropertyValue($prop, $value, $bind, $createEnum, $elementId, $iblockId, $fileHash);
     }
 
     /**
@@ -2281,8 +2475,9 @@ class iblock implements Base
      * @param bool $createEnum автосоздание отсутствующих значений списка
      * @param int $elementId ID обновляемого элемента (0 — новый)
      * @param int $iblockId ID инфоблока (для проверки текущего файлового значения)
+     * @param string $fileHash режим дедупликации изображений F-свойства
      */
-    protected function formatSinglePropertyValue(array $prop, $value, string $bind = '', bool $createEnum = true, int $elementId = 0, int $iblockId = 0)
+    protected function formatSinglePropertyValue(array $prop, $value, string $bind = '', bool $createEnum = true, int $elementId = 0, int $iblockId = 0, string $fileHash = '')
     {
         // пустые значения пропускаем как есть (пустая строка не затирает свойство)
         if ($value === '' || $value === null) {
@@ -2338,17 +2533,42 @@ class iblock implements Base
                     }
                     $value = $first;
                 }
-                // форматирование через общий метод файловых значений
-                // (MakeFileArray + EXTERNAL_ID = md5 пути);
+                // форматирование через общий метод файловых значений;
+                // режим дедупликации IMAGES_CHECK_PARAMS: ''/'path' — md5 пути
+                // (без скачивания), прочие — ключ по скачанному файлу;
                 // при обновлении существующего элемента неизмененный путь
-                // (EXTERNAL_ID текущего файла = md5 пути) не трогаем —
+                // (EXTERNAL_ID текущего файла = ключу) не трогаем —
                 // файл не скачивается и свойство не перезаписывается
                 if ($elementId > 0 && $iblockId > 0
                     && !is_array($value)
                     && (string)$value !== '' && (string)$value !== 'false'
-                    && $this->isPropertyFilesUnchanged($iblockId, $elementId, $prop, [(string)$value])
                 ) {
-                    return null;
+                    $extId = '';
+                    $fileArr = null;
+                    if ($fileHash !== '' && $fileHash !== 'path') {
+                        // режимы по содержимому/габаритам: файл скачивается
+                        // один раз, ключ считается по нему
+                        $fileArr = \CFile::MakeFileArray((string)$value);
+                        if (is_array($fileArr) && !empty($fileArr['name']) && !empty($fileArr['tmp_name'])) {
+                            $extId = $this->imageDedupKey($fileHash, (string)$value, $fileArr);
+                        }
+                    } else {
+                        $extId = md5((string)$value);
+                    }
+                    if ($extId !== ''
+                        && $this->isPropertyFilesUnchanged($iblockId, $elementId, $prop, [(string)$value], $fileHash)
+                    ) {
+                        return null;
+                    }
+                    $fileValue = $this->formatFileValue($fileArr !== null ? $fileArr : $value, $extId);
+                    if ($fileValue === false) {
+                        // битый путь/URL — значение пропускается (свойство не трогаем)
+                        return null;
+                    }
+                    if ($desc !== '' && is_array($fileValue) && !isset($fileValue['del'])) {
+                        return ['VALUE' => $fileValue, 'DESCRIPTION' => $desc];
+                    }
+                    return $fileValue;
                 }
                 $fileValue = $this->formatFileValue($value);
                 if ($fileValue === false) {
@@ -2671,6 +2891,24 @@ class iblock implements Base
                 $section = new \CIBlockSection();
                 return $section->Add($fields);
             }, (string)(int)$fields['IBLOCK_ID']);
+            if ((int)$newId > 0) {
+                // журнал изменений: создание раздела импортом (откат — удаление)
+                try {
+                    \Awz\Allxls\Services\History::log(
+                        \Awz\Allxls\Tables\HistoryTable::ACTION_SECTION_ADD,
+                        \Awz\Allxls\Services\History::currentProfileId(),
+                        (string)(int)$fields['IBLOCK_ID'],
+                        (string)(int)$newId,
+                        [],
+                        [
+                            'NAME' => (string)($fields['NAME'] ?? ''),
+                            'CODE' => (string)($fields['CODE'] ?? ''),
+                            'IBLOCK_SECTION_ID' => (int)($fields['IBLOCK_SECTION_ID'] ?? 0),
+                        ]
+                    );
+                } catch (\Throwable $e) {
+                }
+            }
             return (int)$newId;
         } catch (\Throwable $e) {
             Logger::warning('Ошибка создания раздела из JSON', ['error' => $e->getMessage()]);

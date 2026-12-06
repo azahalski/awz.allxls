@@ -17,6 +17,8 @@ use Awz\Allxls\Helper\ProfilesHelper;
  */
 class Tech extends \Bitrix\Main\Engine\Controller {
 
+    use Utf8ErrorTrait;
+
     /** Допустимые расширения итогового файла (gz — с распаковкой на сервере) */
     protected array $allowExtensions = ['csv', 'xlsx', 'xls', 'gz'];
 

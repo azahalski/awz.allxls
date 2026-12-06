@@ -14,6 +14,8 @@ use PhpOffice\PhpSpreadsheet\Coordinate;
 
 class Map extends \Bitrix\Main\Engine\Controller {
 
+    use Utf8ErrorTrait;
+
     /**
      * Constructor Controller.
      * @param Request|null $request
@@ -112,7 +114,7 @@ class Map extends \Bitrix\Main\Engine\Controller {
                 }
             }
 
-            // резолв листа: клиент передаёт имя листа, в настройках ключ может быть SHEET1/SHEET2
+            // резолв листа: клиент передает индекс листа, в настройках ключ может быть SHEET1/SHEET2
             $sheetsCfg = is_array($profile['SETTINGS']['SHEETS'] ?? null) ? $profile['SETTINGS']['SHEETS'] : [];
             if (!isset($sheetsCfg[$sheet])) {
                 foreach ($sheetsCfg as $sheetKey => $sheetCfg) {
@@ -148,7 +150,10 @@ class Map extends \Bitrix\Main\Engine\Controller {
             $searchMode = (string)($settings['SEARCH_MODE'] ?? 'eq');
             // поля разделов элемента (раздел и родительский раздел): опции создания и уровней
             $isSectionField = in_array($field, ['IBLOCK_SECTION', 'IBLOCK_SECTION_PARENT'], true);
-            $dlmtr = (string)($settings['DELIMETER'] ?? ($isSectionField || $activeBxProp['MULTIPLE']=='Y' ? ',' : ""));
+            // category_path: предустановленный разделитель множественных путей — ';'
+            // (buildCategoryPathValue склеивает пути через ';')
+            $isCatPathField = ($field === 'CATEGORY_PATH');
+            $dlmtr = (string)($settings['DELIMETER'] ?? ($isCatPathField ? ';' : ($isSectionField || $activeBxProp['MULTIPLE']=='Y' ? ',' : "")));
             $bind = (string)($settings['BIND'] ?? '');
             $createEnum = (($settings['CREATE_ENUM'] ?? 'Y') === 'N') ? 'N' : 'Y';
             $sectionCreate = (($settings['SECTION_CREATE'] ?? 'Y') === 'N') ? 'N' : 'Y';
@@ -158,11 +163,29 @@ class Map extends \Bitrix\Main\Engine\Controller {
             $multi = strtolower(trim((string)($settings['MULTI'] ?? '')));
             if (!in_array($multi, ['append', 'delete'], true)) $multi = '';
 
+            // AUTOPROPS — автосоздание свойств из JSON-агрегата:
+            // специфичные настройки (тип создаваемого свойства, unit,
+            // создание отсутствующих, префикс кода)
+            $isAutopropsField = ($field === 'AUTOPROPS');
+            $apType = strtoupper(trim((string)($settings['AUTOPROPS_TYPE'] ?? 'S')));
+            if (!in_array($apType, ['S', 'L'], true)) $apType = 'S';
+            $apUnit = (($settings['AUTOPROPS_UNIT'] ?? 'Y') === 'N') ? 'N' : 'Y';
+            $apNameUnit = (($settings['AUTOPROPS_NAME_UNIT'] ?? 'N') === 'Y') ? 'Y' : 'N';
+            $apCreate = (($settings['AUTOPROPS_CREATE'] ?? 'Y') === 'N') ? 'N' : 'Y';
+            $apPrefix = trim((string)($settings['AUTOPROPS_PREFIX'] ?? ''));
+
             // тип привязки значения — для полей разделов и свойств поддерживаемых типов:
             // как определяется значение (ID / XML_ID / название / код)
             $isProperty = str_starts_with($field, 'PROPERTY_') && !empty($activeBxProp);
             $propType = (string)($activeBxProp['PROPERTY_TYPE'] ?? '');
             $propUserType = (string)($activeBxProp['USER_TYPE'] ?? '');
+            // алгоритм дедупликации изображений (IMAGES_CHECK_PARAMS) —
+            // только для свойств типа файл (F)
+            $isFileProp = ($isProperty && $propType === 'F');
+            $fileHash = strtolower(trim((string)($settings['FILE_HASH'] ?? '')));
+            if (!in_array($fileHash, ['', 'path', 'i', 'wo_name', 'wo_size', 'path_sizes', 'md5'], true)) {
+                $fileHash = '';
+            }
             if ($isSectionField) {
                 $bindOptions = self::getSectionBindOptions();
             } else {
@@ -218,6 +241,20 @@ class Map extends \Bitrix\Main\Engine\Controller {
                     <label class="awz-allxls-mapdlg__label"><?=$isSectionField ? 'Разделитель нескольких разделов:' : 'Разделитель множ. значения:'?></label>
                     <input type="text" name="DELIMETER" value="<?=htmlspecialcharsEx($dlmtr)?>">
                 </div>
+                <?php if ($isFileProp): ?>
+                <div class="awz-allxls-mapdlg__row">
+                    <label class="awz-allxls-mapdlg__label">Проверка изображений:</label>
+                    <select name="MAP_FILE_HASH">
+                        <option value=""<?=$fileHash === '' ? ' selected' : ''?>>md5 исходного URL (по умолчанию)</option>
+                        <option value="i"<?=$fileHash === 'i' ? ' selected' : ''?>>i_: габариты + имя + размер</option>
+                        <option value="wo_name"<?=$fileHash === 'wo_name' ? ' selected' : ''?>>габариты + размер (без имени)</option>
+                        <option value="wo_size"<?=$fileHash === 'wo_size' ? ' selected' : ''?>>габариты + имя (без размера)</option>
+                        <option value="path_sizes"<?=$fileHash === 'path_sizes' ? ' selected' : ''?>>габариты + исходный путь</option>
+                        <option value="md5"<?=$fileHash === 'md5' ? ' selected' : ''?>>md5 содержимого файла</option>
+                        <option value="path"<?=$fileHash === 'path' ? ' selected' : ''?>>md5 исходного URL</option>
+                    </select>
+                </div>
+                <?php endif; ?>
                 <?php if ($bindOptions): ?>
                 <div class="awz-allxls-mapdlg__row">
                     <label class="awz-allxls-mapdlg__label">Тип привязки значения:</label>
@@ -245,6 +282,32 @@ class Map extends \Bitrix\Main\Engine\Controller {
                 <div class="awz-allxls-mapdlg__row">
                     <label class="awz-allxls-mapdlg__label">Создавать отсутствующие значения списка:</label>
                     <input type="checkbox" name="MAP_CREATE_ENUM"<?=$createEnum === 'Y' ? ' checked' : ''?> value="Y">
+                </div>
+                <?php endif; ?>
+
+                <?php if ($isAutopropsField): ?>
+                <div class="awz-allxls-mapdlg__row">
+                    <label class="awz-allxls-mapdlg__label">Тип создаваемых свойств:</label>
+                    <select name="MAP_AUTOPROPS_TYPE">
+                        <option value="S"<?=$apType === 'S' ? ' selected' : ''?>>Строка</option>
+                        <option value="L"<?=$apType === 'L' ? ' selected' : ''?>>Список</option>
+                    </select>
+                </div>
+                <div class="awz-allxls-mapdlg__row">
+                    <label class="awz-allxls-mapdlg__label">Создавать отсутствующие свойства:</label>
+                    <input type="checkbox" name="MAP_AUTOPROPS_CREATE"<?=$apCreate === 'Y' ? ' checked' : ''?> value="Y">
+                </div>
+                <div class="awz-allxls-mapdlg__row">
+                    <label class="awz-allxls-mapdlg__label">Добавлять единицу измерения к значению:</label>
+                    <input type="checkbox" name="MAP_AUTOPROPS_UNIT"<?=$apUnit === 'Y' ? ' checked' : ''?> value="Y">
+                </div>
+                <div class="awz-allxls-mapdlg__row">
+                    <label class="awz-allxls-mapdlg__label">Добавлять единицу измерения к названию свойства:</label>
+                    <input type="checkbox" name="MAP_AUTOPROPS_NAME_UNIT"<?=$apNameUnit === 'Y' ? ' checked' : ''?> value="Y">
+                </div>
+                <div class="awz-allxls-mapdlg__row">
+                    <label class="awz-allxls-mapdlg__label">Префикс кода свойства:</label>
+                    <input type="text" name="MAP_AUTOPROPS_PREFIX" value="<?=htmlspecialcharsEx($apPrefix)?>" placeholder="Например, IMP_">
                 </div>
                 <?php endif; ?>
 

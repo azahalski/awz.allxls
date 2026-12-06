@@ -68,6 +68,14 @@ if(AccessController::can(0,ActionDictionary::ACTION_HIST_VIEW)){
         "text" => "История изменений",
         "url" => "/bitrix/admin/awz_allxls_history_list.php?lang=".LANGUAGE_ID,
     ];
+    $historyMenu[] = [
+        "text" => "История запусков",
+        "url" => "/bitrix/admin/awz_allxls_runs_list.php?lang=".LANGUAGE_ID,
+    ];
+    $historyMenu[] = [
+        "text" => "Хиты прогонов",
+        "url" => "/bitrix/admin/awz_allxls_runs_hits_list.php?lang=".LANGUAGE_ID,
+    ];
     $items[] = [
         "text" => "История",
         "items_id" => str_replace('.','_',$module_id).'_history',

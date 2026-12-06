@@ -17,10 +17,12 @@ use Awz\Allxls\Handlers;
 use PhpOffice\PhpSpreadsheet\Reader\IReadFilter;
 
 /**
- * Р‘Р°Р·РѕРІС‹Р№ РєР»Р°СЃСЃ РёРјРїРѕСЂС‚Р°: РЅР°РєРѕРїРёС‚РµР»СЊРЅР°СЏ СЃС‚Р°С‚РёСЃС‚РёРєР° Рё Р·Р°РјРµСЂС‹ РІСЂРµРјРµРЅРё.
- * Р’С‹РЅРµСЃРµРЅРѕ РёР· Pimport РґР»СЏ С‡РёС‚Р°РµРјРѕСЃС‚Рё; Pimport РЅР°СЃР»РµРґСѓРµС‚ РІСЃСЋ С†РµРїРѕС‡РєСѓ.
+ * Базовый класс импорта: накопительная статистика и замеры времени.
+ * Вынесено из Pimport для читаемости; Pimport наследует всю цепочку.
  */
 class Stats extends \Bitrix\Main\Engine\Controller {
+
+    use \Awz\Allxls\Api\Utf8ErrorTrait;
 
     /** @var array накопительная статистика обработки (счетчики) */
     protected array $processStats = [];
@@ -74,22 +76,6 @@ class Stats extends \Bitrix\Main\Engine\Controller {
         $this->svcTimeStats[$key]['time'] += microtime(true) - $t0;
         $this->svcTimeStats[$key]['count']++;
     }
-}
-    protected function topColumns(array $colStats, int $limit = 10): array
-{
-    uasort($colStats, static fn($a, $b) => ($b['time'] ?? 0) <=> ($a['time'] ?? 0));
-    $top = array_slice($colStats, 0, $limit, true);
-    $result = [];
-    foreach ($top as $alias => $v) {
-        $result[] = [
-            'alias' => $alias,
-            'name' => (string)($v['name'] ?? ''),
-            'fields' => (string)($v['fields'] ?? ''),
-            'time' => round((float)($v['time'] ?? 0), 4),
-            'count' => (int)($v['count'] ?? 0),
-        ];
-    }
-    return $result;
 }
     protected function dumpLiveStats(int $id, float $totalTime, float $hitElapsed = 0.0, int $hitRows = 0, float $basePeakMem = 0.0, array $svcBase = []): void
 {

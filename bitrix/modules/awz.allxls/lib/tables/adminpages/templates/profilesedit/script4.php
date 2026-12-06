@@ -75,7 +75,6 @@ use Bitrix\Main\Localization\Loc;
             statusId: 'awz_allxls_profile_process_status',
             itemId: 'awz_allxls_profile_process_item',
             statsId: 'awz_allxls_profile_process_stats',
-            columnsId: 'awz_allxls_profile_process_columns',
             errorsId: 'awz_allxls_profile_process_errors',
             startBtnId: 'awz_allxls_profile_process_start',
             continueBtnId: 'awz_allxls_profile_process_continue',

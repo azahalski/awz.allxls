@@ -36,6 +36,10 @@
                         events: {
                             click: function () {
                                 item._mapSettings = self.collectMapSettingsFromDialog(content);
+                                // настройка уровня профиля: чекбокс в окне настроек
+                                // сопоставления сохраняется вместе с настройками шага 3
+                                var autoCb = content.querySelector('input[name="PROFILE_AUTO_PROPS"]');
+                                if (autoCb) self.autoProps = autoCb.checked ? 'Y' : 'N';
                                 if (self.updateMapItemInfo) self.updateMapItemInfo(item);
                                 gear.classList.toggle(
                                     'awz-allxls-map-item__gear--active'
@@ -889,6 +893,9 @@
             Array.prototype.slice.call(content.querySelectorAll('input, select, textarea')).forEach(function (field) {
                 var name = field.name;
                 if (!name) return;
+
+                // настройка уровня профиля (не относится к сопоставлению)
+                if (name === 'PROFILE_AUTO_PROPS') return;
 
                 // правила замены собираются отдельно, в структуру REPLACE
                 if (name.indexOf('MAP_RULE_') === 0) return;

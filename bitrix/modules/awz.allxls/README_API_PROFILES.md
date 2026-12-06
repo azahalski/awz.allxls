@@ -63,7 +63,7 @@ REST-контроллер `Awz\Allxls\Api\Profiles` (`bitrix/modules/awz.allxls/
 | `iblock_id` | int | 0 | ID инфоблока (обязателен при `dest_type=iblock`) |
 | `orm_file` | string | `''` | Путь к PHP-файлу ORM-класса (при `dest_type=orm`; должен существовать, без `..`, расширение `.php`) |
 | `file_ext` | string | `''` | Явный тип файла источника (для ссылок/FTP без расширения): `''` (авто, по расширению пути, `.gz` распаковывается) \| `csv\|xlsx\|xls\|xml\|yml\|json`; сохраняется в `SETTINGS.FILE_EXT` |
-| `max_params` | int | 0 | Макс. количество колонок (параметров) из файла импорта в настройках шага 3 (колонки сверх лимита не показываются и не сохраняются; `0` — без ограничения; `SETTINGS.MAX_PARAMS`; `settingsAction` отсекает COLUMNS листов) |
+| `max_params` | int | 10 | Максимум динамических ключей именованных элементов одного тега в строке для XML/YML (первые N формируют индивидуальные колонки param_dlina/warehouse_samara, остальные — только общие значения и полный JSON-агрегат; колонки файла не ограничиваются; `0` — значение по умолчанию 10; `SETTINGS.MAX_PARAMS`; пробрасывается в `FastXmlReader::setMaxRepeats`) |
 | `export_filter` | string | `''` | JSON-фильтр выборки элементов для экспорта (только TYPE=export; валидируется как JSON, сохраняется в `SETTINGS.EXPORT_FILTER`; передается в сервис-источник экспорта) |
 
 Экспорт: расширение файла выгрузки — `csv|xlsx|json|xml`; формат хранится в `SETTINGS.EXPORT_FILE_EXT` (для экспорта `.json` проверка `XML_PATHS` не применяется — источник здесь сервис-приёмник). XML-выгрузка: без шаблона — корень `<items>`, элемент = имя листа, теги — транслит названия колонки; с шаблоном (`SETTINGS.EXPORT_JSON_TEMPLATE`, как у JSON) — макросы `#<ИМЯ ЛИСТА>#` заменяются на теги-элементы строк листа. Опции колонки: `XML_TAG` (имя тега с префиксом `g:availability` или полный шаблон `<g:availability name="###">###</g:availability>`, `###` — значение атрибута/тега), `XML_ATTR_FIELD`/`XML_VALUE_FIELD` (поля значения атрибута/тега), `XML_TEXT_MODE` (`escape` — экранирование по умолчанию | `cdata`).
@@ -99,7 +99,7 @@ REST-контроллер `Awz\Allxls\Api\Profiles` (`bitrix/modules/awz.allxls/
 
 Для XML/YML строится дерево категорий (`categories->category`, элементы `<category id/parentId>` сканируются по всему файлу независимо от `XML_PATHS`) — сохраняется в `SETTINGS.CAT_TREE` и возвращается в ответе как `cat_tree`; в каждый лист (кроме листа категорий) добавляется синтетическая колонка `category_path` (путь по дереву, `|` — вложенность, `;` — множественность).
 
-Колонки листов отсекаются по `SETTINGS.MAX_PARAMS` (шаг 2, `limitSheetColumns`): колонки сверх лимита не возвращаются и не сохраняются.
+Колонки листов не ограничиваются; `SETTINGS.MAX_PARAMS` (шаг 2) задает максимум динамических ключей именованных элементов одного тега в строке для XML/YML (по умолчанию 10, `FastXmlReader::setMaxRepeats`).
 
 Внешний источник (ссылка): файл подтягивается в кеш с учетом TTL; если кеша еще нет — ответ `{id, file_path, file_cache: 'pending', file_cache_status, file_cache_refresh, sheets: []}` (шаг 3 показывает «ожидаем скачивание», опрос — `filecachestatus`).
 
@@ -605,7 +605,41 @@ POST https://<домен>/bitrix/services/main/ajax.php?action=awz:bxorm.api.hoo
 4. (при обрыве цикла) awzairun.finish {id}               → пометить импорт завершённым
 ```
 
-### 11.2. Cron-запуск: `cronsave` / `cronstatus`
+### 11.2. Веб-хук `awz.bxorm`: методы `awzaiexport.*`
+
+Методы `Pexport` доступны через веб-хук (см. раздел 12) под кодом `awzaiexport` (генерируются `GenHook`, `lib/helper/genhook.php`):
+
+| Метод хука | Экшен Pexport | Назначение |
+|------------|---------------|------------|
+| `awzaiexport.settings` | `settings` | чтение настроек выгрузки (шаг 3) |
+| `awzaiexport.savesettings` | `saveSettings` | сохранение листов/колонок/XML-опций (шаг 3) |
+| `awzaiexport.colsettings` | `colsettings` | настройка одной колонки |
+| `awzaiexport.saveparams` | `saveParams` | параметры запуска (шаг 4) |
+| `awzaiexport.export` | `export` | обработать один хит экспорта (цикл до `done: true`) |
+| `awzaiexport.finish` | `finish` | принудительно завершить экспорт (возвращает `file_url`) |
+
+Вызов:
+
+```
+POST https://<домен>/bitrix/services/main/ajax.php?action=awz:bxorm.api.hook.call&app=<ID>&key=<KEY>&method=awzaiexport.export
+{"id": 12, "hitTimeLimit": 20, "maxExecutionTime": 0, "reset": "N", "logErrors": "N"}
+```
+
+- Параметры — те же, что у экшенов `Pexport` (top-level, не внутри `params`); полный список и структура — `README_API_EXPORT.md`.
+- Результат в `data.result`: `awzaiexport.saveparams` → `{saved: true}`, `awzaiexport.export` → объект прогресса (цикл до `done: true`), `awzaiexport.finish` → `{finished: true, file_url}`.
+- Ошибки — в `errors[]`: `NOT_FOUND`, `CRON_RUNNING`, `PROCESS_NOT_DONE`, `EXCEPTION` (см. `README_API_EXPORT.md`).
+
+Типовой цикл внешнего экспорта через хук:
+
+```
+1. awzaiexport.settings      {id}                            → листы/колонки/группы полей
+2. awzaiexport.savesettings  {id, sheets: [...]}             → сохранение колонок
+3. awzaiexport.saveparams    {id, hitTimeLimit: 20}
+4. awzaiexport.export        {id, hitTimeLimit: 20}          → повторять до done: true
+5. awzaiexport.finish        {id}                            → {finished: true, file_url}
+```
+
+### 11.3. Cron-запуск: `cronsave` / `cronstatus`
 
 **Экшены:** `awz:allxls.api.profiles.cronsave` / `.cronstatus`.
 
@@ -665,6 +699,7 @@ POST https://utf8.zahalski.dev/bitrix/services/main/ajax.php?action=awz:bxorm.ap
 | Метод хука | Экшен Profiles | Шаг мастера |
 |------------|----------------|-------------|
 | `awzaiimport.save` | `save` | 1 |
+| `awzaiimport.copy` | `copy` | копирование профиля (из списка) |
 | `awzaiimport.savefile` | `saveFile` | 2 |
 | `awzaiimport.settings` | `settings` | 3 чтение |
 | `awzaiimport.filecachestatus` | `filecachestatus` | статус кеша внешнего источника |
@@ -678,6 +713,8 @@ POST https://utf8.zahalski.dev/bitrix/services/main/ajax.php?action=awz:bxorm.ap
 Запуск импорта через хук — код `awzairun`: `awzairun.saveparams` / `awzairun.import` / `awzairun.finish` (экшены `Pimport::{saveParams,import,finish}`, полное описание и цикл — раздел 11.1).
 
 Технические методы — код `awzaitech`: `awzaitech.upload` / `awzaitech.iblocks` (экшены `Tech::{upload,iblocks}`, описание — раздел 13).
+
+Экспорт через хук — код `awzaiexport`: `awzaiexport.{settings,savesettings,colsettings,saveparams,export,finish}` (экшены `Pexport`, описание и цикл — раздел 11.2 и `README_API_EXPORT.md`).
 
 Параметры каждого метода — те же, что у соответствующих экшенов (разделы 1–7, 11, 13 выше). Передача:
 
@@ -883,4 +920,6 @@ POST https://utf8.zahalski.dev/bitrix/services/main/ajax.php?action=awz:bxorm.ap
 3. `awzaiimport.savefile` (file_path, dest_type=iblock, iblock_id) → шаг 3.
 3. `awzaiimport.settings` (id) → получить листы/колонки; при необходимости `awzaiimport.savesettings` с `COLUMNS[].MAPS` (значения из `fields`) и `MAP_SETTINGS`.
 4. Если нужного свойства нет: `awzaiimport.createproperty` (или стандартный диалог + `awzaiimport.propertycheck`), затем `awzaiimport.fields` заново и подстановка `PROPERTY_<CODE>` в `MAPS`.
-5. Шаг 4 — параметры запуска `awzairun.saveparams`, затем запуск импорта циклом `awzairun.import` до `done: true` (при обрыве — `awzairun.finish`). Экспорт — `awz:allxls.api.pexport.*` (через админку).
+5. Шаг 4 — параметры запуска `awzairun.saveparams`, затем запуск импорта циклом `awzairun.import` до `done: true` (при обрыве — `awzairun.finish`).
+
+Экспорт через веб-хук: шаги 1–2 — те же `awzaiimport.save`/`awzaiimport.savefile` с `fields.TYPE='export'` (копирование — `awzaiimport.copy`), шаги 3–4 — `awzaiexport.*` (`awzaiexport.settings`, `awzaiexport.savesettings`, `awzaiexport.saveparams`, цикл `awzaiexport.export` до `done: true`, `awzaiexport.finish` → `file_url`).

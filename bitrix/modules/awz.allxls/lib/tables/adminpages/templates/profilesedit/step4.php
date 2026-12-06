@@ -277,7 +277,6 @@ use Bitrix\Main\Localization\Loc;
                 </div>
                 <div class="awz-allxls-stats" style="flex:1 1 480px;min-width:340px;">
                     <div id="awz_allxls_profile_process_stats"></div>
-                    <div id="awz_allxls_profile_process_columns" style="margin-top:12px;"></div>
                 </div>
             </div>
             <div style="display:flex;align-items:center;gap:16px;">

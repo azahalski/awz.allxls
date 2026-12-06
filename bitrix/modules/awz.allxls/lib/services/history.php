@@ -43,6 +43,8 @@ class History
     private static bool $tableErrorLogged = false;
     /** @var string маркер текущего запуска импорта (PROCESS.RUN_STARTED) */
     private static string $runId = '';
+    /** @var int ID профиля текущего запуска импорта (для журнала из сервисов-приемников) */
+    private static int $profileId = 0;
 
     /**
      * Журнал включен: срок хранения в днях > 0 (0 — не хранить).
@@ -67,6 +69,21 @@ class History
     public static function setRunId(string $runId): void
     {
         self::$runId = mb_substr($runId, 0, 32);
+    }
+
+    /**
+     * ID профиля текущего запуска импорта: проставляется импортом на старте,
+     * используется сервисами-приемниками (создание разделов/свойств из
+     * сервиса не знает профиль) для записей журнала.
+     */
+    public static function setProfileId(int $profileId): void
+    {
+        self::$profileId = $profileId;
+    }
+
+    public static function currentProfileId(): int
+    {
+        return self::$profileId;
     }
 
     /**
@@ -457,6 +474,36 @@ class History
                         return ['success' => false, 'message' => 'Нет старых значений элемента'];
                     }
                     $service->restoreUpdate($entityId, $elementId, $oldValues, $filesMap);
+                    break;
+
+                case HistoryTable::ACTION_SECTION_ADD:
+                    // импорт создал раздел — откат: удаление раздела (с подразделами)
+                    if ($elementId <= 0 || !\Bitrix\Main\Loader::includeModule('iblock')) {
+                        return ['success' => false, 'message' => 'Нет ID созданного раздела'];
+                    }
+                    if (!\CIBlockSection::GetByID($elementId)->Fetch()) {
+                        // раздел уже удален кем-то — считаем откатом выполненным
+                        HistoryTable::delete($id);
+                        return ['success' => true, 'message' => 'Раздел уже отсутствует, запись журнала удалена'];
+                    }
+                    if (!\CIBlockSection::Delete($elementId)) {
+                        return ['success' => false, 'message' => 'Ошибка удаления созданного раздела'];
+                    }
+                    break;
+
+                case HistoryTable::ACTION_PROPERTY_ADD:
+                    // импорт создал свойство — откат: удаление свойства (с его значениями)
+                    if ($elementId <= 0 || !\Bitrix\Main\Loader::includeModule('iblock')) {
+                        return ['success' => false, 'message' => 'Нет ID созданного свойства'];
+                    }
+                    if (!\CIBlockProperty::GetByID($elementId)->Fetch()) {
+                        // свойство уже удалено кем-то — считаем откатом выполненным
+                        HistoryTable::delete($id);
+                        return ['success' => true, 'message' => 'Свойство уже отсутствует, запись журнала удалена'];
+                    }
+                    if (!\CIBlockProperty::Delete($elementId)) {
+                        return ['success' => false, 'message' => 'Ошибка удаления созданного свойства'];
+                    }
                     break;
 
                 default:

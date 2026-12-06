@@ -23,10 +23,17 @@
         this.loaderId = options.loaderId || 'awz_allxls_profile_settings_loader';
         this.saveBtnId = options.saveBtnId || 'awz_allxls_profile_settings_save';
         this.saveBtnIdNext = options.saveBtnIdNext || 'awz_allxls_profile_settings_save_next';
-            this.fieldsAction = options.fieldsAction || 'awz:allxls.api.profiles.fields';
+        this.fieldsAction = options.fieldsAction || 'awz:allxls.api.profiles.fields';
             this.cacheStatusAction = options.cacheStatusAction || 'awz:allxls.api.profiles.filecachestatus';
+            this.sectreeAction = options.sectreeAction || 'awz:allxls.api.profiles.sectree';
         this.fieldsGroups = []; // группированный список полей для сопоставления
+        this.autoProps = options.autoProps || 'N'; // автосоздание свойств из JSON-агрегата (правится в окне настроек сопоставления)
+        this.nameAttr = options.nameAttr || 'name'; // служебный атрибут-название XML (шаг 2)
         this.sheets = [];
+        this.catBind = {}; // привязки категорий файла к разделам инфоблока (CAT_TREE.BIND: categoryId => sectionId)
+        this.catBindNodes = {}; // categoryId => [span статуса, ссылка] для обновления подписей
+        this.sectreeCache = null; // кеш дерева разделов инфоблока (загружается по требованию)
+        this.catTreeMap = {}; // MAP дерева категорий файла (для заголовков диалога)
         this.saving = false;
     };
 
@@ -101,9 +108,20 @@
                     return;
                 }
                 self.sheets = (response.data && response.data.sheets) || [];
+                // привязки категорий к разделам инфоблока (CAT_TREE.BIND)
+                var catBind = (response.data && response.data.cat_tree && response.data.cat_tree.BIND) || {};
+                self.catBind = {};
+                Object.keys(catBind).forEach(function (catId) {
+                    var sectionId = parseInt(catBind[catId], 10);
+                    if (String(catId) && sectionId > 0) self.catBind[String(catId)] = sectionId;
+                });
                 self.render();
                 // дерево категорий из файла (если есть categories->category)
                 self.renderCatTree(response.data && response.data.cat_tree);
+                // названия разделов инфоблока для подписей привязок (по требованию)
+                if (Object.keys(self.catBindNodes).length) {
+                    self.loadSectionTree();
+                }
             }, function (response) {
                 var loader = document.getElementById(self.loaderId);
                 if (loader) loader.innerHTML = BX.util.htmlspecialchars(self.errorMessage(response, BX.message('AWZ_ALLXLS_PROFILE_SETTINGS_LOAD_ERROR')));
@@ -170,11 +188,14 @@
          * (заголовок и каждый узел с дочерними категориями).
          */
         renderCatTree: function (data) {
+            var self = this;
             var box = document.getElementById('awz_allxls_profile_cattree');
             if (!box) return;
             box.innerHTML = '';
             var map = (data && data.MAP) || {};
+            this.catTreeMap = map;
             var keys = Object.keys(map);
+            this.catBindNodes = {};
             if (!keys.length) {
                 box.style.display = 'none';
                 return;
@@ -240,6 +261,23 @@
                     var label = document.createElement('span');
                     label.textContent = (node.name || '(без названия)') + ' (' + id + ')';
                     li.appendChild(label);
+                    // статус привязки + ссылка «Привязать/Изменить» — привязка
+                    // категории файла к разделу инфоблока (CAT_TREE.BIND)
+                    var bindStatus = document.createElement('span');
+                    bindStatus.style.cssText = 'color:#2b7a0b;margin-left:6px;';
+                    var bindLink = document.createElement('a');
+                    bindLink.href = 'javascript:void(0)';
+                    bindLink.style.cssText = 'margin-left:6px;font-size:11px;';
+                    bindLink.textContent = 'Привязать';
+                    li.appendChild(bindStatus);
+                    li.appendChild(bindLink);
+                    self.catBindNodes[id] = {status: bindStatus, link: bindLink};
+                    BX.bind(bindLink, 'click', function (e) {
+                        BX.PreventDefault(e);
+                        self.loadSectionTree(function () {
+                            self.openBindDialog(String(id));
+                        });
+                    });
                     var kids = children[id] || [];
                     if (kids.length) {
                         var kidsUl = buildUl(kids);
@@ -287,6 +325,198 @@
             box.appendChild(head);
             box.appendChild(rootUl);
             box.style.display = '';
+            this.refreshCatBindLabels();
+        },
+
+        /**
+         * Обновление подписей привязок в дереве категорий:
+         * привязанная категория показывает «→ Раздел (ID)», ссылка
+         * меняется на «Изменить».
+         */
+        refreshCatBindLabels: function () {
+            var self = this;
+            Object.keys(this.catBindNodes).forEach(function (catId) {
+                var refs = self.catBindNodes[catId];
+                var sectionId = self.catBind[catId];
+                var sectionName = '';
+                if ((self.sectreeCache || []).length) {
+                    self.sectreeCache.some(function (s) {
+                        if (s.ID === sectionId) { sectionName = s.NAME; return true; }
+                        return false;
+                    });
+                }
+                if (sectionId > 0) {
+                    refs.status.textContent = '→ ' + (sectionName ? sectionName + ' (' : '') + sectionId + (sectionName ? ')' : '');
+                    refs.link.textContent = 'Изменить';
+                } else {
+                    refs.status.textContent = '';
+                    refs.link.textContent = 'Привязать';
+                }
+            });
+        },
+
+        /**
+         * Всплывающее окно привязки категории файла к разделу инфоблока:
+         * дерево разделов приемника (awz:allxls.api.profiles.sectree),
+         * клик по разделу — привязка, кнопка «Убрать привязку» — сброс.
+         * Привязки сохраняются в настройках профиля (CAT_TREE.BIND) и
+         * применяются при импорте (элемент попадает в привязанный раздел).
+         */
+        openBindDialog: function (catId) {
+            var self = this;
+            var catNode = this.catTreeMap[catId] || {};
+            var catTitle = (catNode.name || '') + ' (' + catId + ')';
+
+            var buildContent = function () {
+                var content = document.createElement('div');
+                content.style.cssText = 'padding:10px 14px;max-height:420px;overflow-y:auto;';
+
+                var catLabel = document.createElement('div');
+                catLabel.style.cssText = 'font-weight:bold;margin-bottom:8px;';
+                catLabel.textContent = 'Категория файла: ' + catTitle;
+                content.appendChild(catLabel);
+
+                if (!self.sectreeCache || !self.sectreeCache.length) {
+                    var empty = document.createElement('div');
+                    empty.style.color = '#667';
+                    empty.textContent = 'В инфоблоке нет разделов';
+                    content.appendChild(empty);
+                    return content;
+                }
+
+                // поиск разделов: скрывает ненайденные, но найденный раздел
+                // показывается со всей цепочкой родителей (уровни сохраняются)
+                var searchWrap = document.createElement('div');
+                searchWrap.style.cssText = 'margin-bottom:6px;';
+                var search = document.createElement('input');
+                search.type = 'text';
+                search.placeholder = 'Поиск раздела...';
+                search.style.cssText = 'width:100%;box-sizing:border-box;padding:4px 8px;border:1px solid #d5dbe3;border-radius:3px;font-size:13px;';
+                searchWrap.appendChild(search);
+                content.appendChild(searchWrap);
+
+                var list = document.createElement('div');
+                var currentBind = self.catBind[catId] || 0;
+                var rows = [];
+                var byId = {};
+                self.sectreeCache.forEach(function (section) {
+                    var row = document.createElement('a');
+                    row.href = 'javascript:void(0)';
+                    row.style.cssText = 'display:block;padding:2px 4px;border-radius:3px;text-decoration:none;color:#2067b0;';
+                    row.style.paddingLeft = (4 + (section.DEPTH - 1) * 18) + 'px';
+                    row.textContent = section.NAME + ' (' + section.ID + ')';
+                    row.dataset.sectionId = section.ID;
+                    row._section = section;
+                    if (section.ID === currentBind) {
+                        row.style.background = '#e3f0fb';
+                        row.style.fontWeight = 'bold';
+                    }
+                    byId[section.ID] = section;
+                    rows.push(row);
+                    list.appendChild(row);
+                });
+                // подстрочный поиск: показываются совпавшие разделы
+                // и все их предки (вся цепочка уровней до корня)
+                var applySearch = function () {
+                    var q = (search.value || '').toLowerCase().replace(/^\s+|\s+$/g, '');
+                    var show = {};
+                    if (q === '') {
+                        rows.forEach(function (row) {
+                            row.style.display = '';
+                            row.style.background = (row._section.ID === currentBind) ? '#e3f0fb' : '';
+                        });
+                        return;
+                    }
+                    rows.forEach(function (row) {
+                        var s = row._section;
+                        if ((s.NAME || '').toLowerCase().indexOf(q) >= 0) {
+                            show[s.ID] = true;
+                            // все предки найденного раздела — тоже видимы
+                            var p = s.PARENT;
+                            while (p > 0 && byId[p]) {
+                                show[p] = true;
+                                p = byId[p].PARENT;
+                            }
+                        }
+                    });
+                    rows.forEach(function (row) {
+                        var isMatch = show[row._section.ID];
+                        row.style.display = isMatch ? '' : 'none';
+                        if (isMatch && (row._section.NAME || '').toLowerCase().indexOf(q) >= 0) {
+                            row.style.background = '#fff4d6';
+                        } else {
+                            row.style.background = (row._section.ID === currentBind) ? '#e3f0fb' : '';
+                        }
+                    });
+                };
+                search.addEventListener('input', applySearch);
+                search.addEventListener('keyup', applySearch);
+                BX.bind(list, 'click', function (e) {
+                    var t = e.target || e.srcElement;
+                    var sid = t && t.getAttribute ? parseInt(t.getAttribute('data-section-id'), 10) : 0;
+                    if (!sid) return;
+                    self.catBind[catId] = sid;
+                    self.refreshCatBindLabels();
+                    self.save(false);
+                    popup.close();
+                });
+                content.appendChild(list);
+                return content;
+            };
+
+            var popupId = 'awz-allxls-cat-bind-' + this.id + '-' + Math.floor(Math.random() * 1e5);
+            var popup = new BX.PopupWindow(popupId, null, {
+                content: buildContent(),
+                titleBar: 'Привязка категории к разделу',
+                width: 480,
+                overlay: {opacity: 40},
+                draggable: true,
+                closeByEsc: true,
+                buttons: [
+                    new BX.PopupWindowButtonLink({
+                        text: 'Убрать привязку',
+                        className: 'ui-btn ui-btn-link',
+                        events: {
+                            click: function () {
+                                delete self.catBind[catId];
+                                self.refreshCatBindLabels();
+                                self.save(false);
+                                popup.close();
+                            }
+                        }
+                    }),
+                    new BX.PopupWindowButtonLink({
+                        text: BX.message('AWZ_ALLXLS_PROFILE_SETTINGS_CANCEL') || 'Отменить',
+                        className: 'ui-btn ui-btn-link',
+                        events: {
+                            click: function () {
+                                popup.close();
+                            }
+                        }
+                    })
+                ]
+            });
+            popup.show();
+        },
+
+        /**
+         * Загрузка дерева разделов инфоблока-приемника (один раз, по требованию).
+         */
+        loadSectionTree: function (onReady) {
+            var self = this;
+            if (this.sectreeCache) {
+                if (onReady) onReady();
+                return;
+            }
+            BX.ajax.runAction(this.sectreeAction, {
+                data: {id: this.id}
+            }).then(function (response) {
+                self.sectreeCache = (response.data && response.data.sections) || [];
+                self.refreshCatBindLabels();
+                if (onReady) onReady();
+            }, function (response) {
+                self.notify(self.errorMessage(response, 'Не удалось загрузить разделы инфоблока'), 'error');
+            });
         },
 
         renderSheet: function (sheet, index) {
@@ -396,7 +626,20 @@
             hideAllBtn.setAttribute('data-hide-all', index);
             card.appendChild(hideAllBtn);
 
+            // кнопка «Добавить колонку» — динамическая колонка пользователя
+            // (ключ вида тег@атрибут / тег@value для XML, например warehouse@name)
+            var addColBtn = document.createElement('button');
+            addColBtn.type = 'button';
+            addColBtn.className = 'awz-allxls-btn awz-allxls-btn--ghost';
+            addColBtn.style.cssText = 'margin:10px;padding:5px 12px;font-size:12px;';
+            addColBtn.textContent = BX.message('AWZ_ALLXLS_PROFILE_SETTINGS_ADD_COL') || 'Добавить колонку';
+            addColBtn.title = BX.message('AWZ_ALLXLS_PROFILE_SETTINGS_ADD_COL_HINT') ||
+                'Ключ колонки, например offer_warehouse@name — атрибут name вложенного тега warehouse';
+            addColBtn.setAttribute('data-add-col', index);
+            card.appendChild(addColBtn);
+
             sheet._rows = {};
+            sheet._tbody = tbody;
             (sheet.COLUMNS || []).forEach(function (col) {
                 var tr = self.renderColumnRow(index, col, sheet);
                 sheet._rows[col.KEY] = {row: tr, col: col};
@@ -514,6 +757,11 @@
                 if (sheet._refreshInactiveSelect) sheet._refreshInactiveSelect();
             });
 
+            // «Добавить колонку» — динамическая колонка пользователя
+            BX.bind(addColBtn, 'click', function () {
+                self.addCustomColumn(sheet, index, tbody);
+            });
+
             return card;
         },
 
@@ -560,6 +808,21 @@
             aliasSpan.textContent = col.ALIAS || self.translit(col.HEADER || '');
             aliasSpan.title = BX.message('AWZ_ALLXLS_PROFILE_SETTINGS_ALIAS_HINT') || '';
             tdLetter.appendChild(aliasSpan);
+            // кнопка добавления динамической колонки из тега (XML/YML: тег@атрибут)
+            var baseTag = self.baseTagForColumn(sheet, col.HEADER || '');
+            if (baseTag !== '') {
+                var tagAddBtn = document.createElement('button');
+                tagAddBtn.type = 'button';
+                tagAddBtn.className = 'awz-allxls-btn awz-allxls-btn--ghost';
+                tagAddBtn.style.cssText = 'margin-top:4px;padding:1px 8px;font-size:11px;';
+                tagAddBtn.textContent = '+ ' + baseTag + '@…';
+                tagAddBtn.title = BX.message('AWZ_ALLXLS_PROFILE_SETTINGS_ADD_COL_TAG') ||
+                    ('Добавить динамическую колонку из тега "' + baseTag + '"');
+                BX.bind(tagAddBtn, 'click', function () {
+                    self.openAddTagColumnDialog(sheet, sheetIndex, baseTag);
+                });
+                tdLetter.appendChild(tagAddBtn);
+            }
             tr.appendChild(tdLetter);
 
             var tdMap = document.createElement('td');
@@ -616,6 +879,410 @@
             }
 
             return tr;
+        },
+
+        /**
+         * Добавление динамической колонки пользователем (ручной режим).
+         * Ключ колонки = ключ XML с префиксом пути (например offer_warehouse@name —
+         * атрибут name вложенного тега warehouse от листа offer).
+         * Колонка добавляется в конец списка листа и сохраняется вместе
+         * с настройками; значения при импорте читаются по ключу (HEADER).
+         */
+        addCustomColumn: function (sheet, sheetIndex, tbody) {
+            var header = window.prompt(
+                BX.message('AWZ_ALLXLS_PROFILE_SETTINGS_ADD_COL_PROMPT') ||
+                'Ключ колонки (например offer_warehouse@name — атрибут вложенного тега):',
+                ''
+            );
+            if (header === null) return;
+            var res = this.appendCustomColumn(sheet, sheetIndex, header);
+            if (res === 'exists') {
+                alert(BX.message('AWZ_ALLXLS_PROFILE_SETTINGS_ADD_COL_EXISTS') || 'Колонка с таким ключом уже есть в листе');
+            }
+        },
+
+        /**
+         * Определение структурного тега колонки для подсказок динамических
+         * колонок (sheet.TAG_ATTRS — наблюдаемые атрибуты тегов, передаются
+         * только для XML/YML источников; ключи структурные: offer_warehouse).
+         * Кнопка добавления — только на родительской множественной колонке
+         * тега: точное совпадение HEADER со структурным тегом (offer_warehouse)
+         * или с его общим ключом без префикса (warehouse). Колонки
+         * тег@атрибут / именованные (warehouse_samara) кнопки не получают.
+         * @returns string структурный тег (offer_warehouse) или ''
+         */
+        baseTagForColumn: function (sheet, header) {
+            var attrs = sheet && sheet.TAG_ATTRS;
+            var h = String(header || '').toLowerCase();
+            if (!attrs || h === '') return '';
+            var hasAttrs = function (tag) {
+                return attrs[tag] !== undefined && (attrs[tag] || []).length > 0;
+            };
+            // точное совпадение со структурным тегом (offer_warehouse)
+            if (hasAttrs(h)) return h;
+            // общий ключ родителя именованных тегов: warehouse == последний
+            // сегмент структурного offer_warehouse (совпадение по последнему
+            // сегменту — в т.ч. когда HEADER сам равен последнему сегменту)
+            var lastSeg = h.slice(h.lastIndexOf('_') + 1);
+            if (lastSeg !== '') {
+                for (var tag in attrs) {
+                    if (!Object.prototype.hasOwnProperty.call(attrs, tag)) continue;
+                    if (tag.slice(tag.lastIndexOf('_') + 1) === lastSeg && hasAttrs(tag)) return tag;
+                }
+            }
+            return '';
+        },
+
+        /**
+         * Всплывающее окно добавления динамической колонки из тега:
+         * чекбоксы с наблюдаемыми ключами тега (тег@атрибут) и именованными
+         * значениями (param_dlina, param_nominalnoe_napryazhenie_unit — из
+         * sheet.TAG_NAMES: транслит названия + атрибуты экземпляра)
+         * + поле для своего ключа. Ручной ввод остается доступным
+         * и в основном списке (кнопка «Добавить колонку»).
+         */
+        openAddTagColumnDialog: function (sheet, sheetIndex, baseTag) {
+            var self = this;
+            var attrs = (sheet.TAG_ATTRS || {})[baseTag] || [];
+            // названия именованных элементов: транслит => {NAME, ATTRS}
+            var names = (sheet.TAG_NAMES || {})[baseTag] || {};
+            var existing = {};
+            (sheet.COLUMNS || []).forEach(function (c) {
+                existing[(c.HEADER || '').toLowerCase()] = true;
+            });
+            // локальное имя тега — именованные ключи строятся от имени тега
+            // без префикса пути (param_dlina, а не offer_param_dlina)
+            var tagLocal = baseTag.slice(baseTag.lastIndexOf('_') + 1);
+            // доступные варианты: атрибуты тега. Уже добавленные в лист
+            // показываются отмеченными и неактивными (не скрываются —
+            // чтобы пользователь видел полный набор предустановленных ключей)
+            var attrVariants = [];
+            (attrs || []).forEach(function (a) {
+                attrVariants.push(baseTag + '@' + a);
+            });
+            // именованные значения: param_kod_nomenklatury (+ _unit и т.п.)
+            var nameVariants = [];
+            Object.keys(names).forEach(function (transName) {
+                if (!transName) return;
+                var info = names[transName] || {};
+                var baseKey = tagLocal + '_' + transName;
+                var subs = [];
+                (info.ATTRS || []).forEach(function (a) {
+                    if (!a || a === 'name') return; // name — уже в базовом ключе
+                    subs.push(baseKey + '_' + a);
+                });
+                nameVariants.push({key: baseKey, title: info.NAME || '', subs: subs});
+            });
+            // ограничение списка (защита от гигантских файлов)
+            if (nameVariants.length > 300) nameVariants = nameVariants.slice(0, 300);
+
+            var content = document.createElement('div');
+            content.style.padding = '10px 14px';
+
+            var title = document.createElement('div');
+            title.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px;';
+            var titleText = document.createElement('div');
+            titleText.style.fontWeight = 'bold';
+            titleText.textContent = BX.message('AWZ_ALLXLS_PROFILE_SETTINGS_ADD_COL_TAG_TITLE') ||
+                ('Динамические колонки тега "' + baseTag + '"');
+            title.appendChild(titleText);
+            // «Отметить все / Снять все» — управление всеми активными чекбоксами
+            // (уже добавленные неактивны и переключателем не затрагиваются);
+            // по умолчанию все сняты
+            var allChecked = false;
+            var toggleBtn = document.createElement('button');
+            toggleBtn.type = 'button';
+            toggleBtn.className = 'awz-allxls-btn awz-allxls-btn--ghost';
+            toggleBtn.style.cssText = 'padding:2px 10px;font-size:11px;white-space:nowrap;';
+            toggleBtn.textContent = BX.message('AWZ_ALLXLS_PROFILE_SETTINGS_ADD_COL_CHECK') || 'Отметить все';
+            title.appendChild(toggleBtn);
+            content.appendChild(title);
+
+            var checkboxes = [];
+            var addVariantRow = function (list, key, label, titleText) {
+                var labelEl = document.createElement('label');
+                labelEl.style.cssText = 'display:flex;align-items:center;gap:6px;';
+                var cb = document.createElement('input');
+                cb.type = 'checkbox';
+                cb.value = key;
+                if (existing[key.toLowerCase()]) {
+                    // уже добавлена в лист — отмечена и неактивна
+                    cb.checked = true;
+                    cb.disabled = true;
+                    labelEl.style.color = '#999';
+                    labelEl.appendChild(cb);
+                    labelEl.appendChild(document.createTextNode(key + ' — ' +
+                        (BX.message('AWZ_ALLXLS_PROFILE_SETTINGS_ADD_COL_ADDED') || 'уже добавлена')));
+                    } else {
+                        cb.checked = false;
+                        labelEl.style.cursor = 'pointer';
+                        labelEl.appendChild(cb);
+                        labelEl.appendChild(document.createTextNode(label || key));
+                        checkboxes.push(cb);
+                    }
+                if (titleText) labelEl.title = titleText;
+                list.appendChild(labelEl);
+            };
+
+            if (attrVariants.length) {
+                var hint = document.createElement('div');
+                hint.style.cssText = 'margin-bottom:6px;color:#667;';
+                hint.textContent = BX.message('AWZ_ALLXLS_PROFILE_SETTINGS_ADD_COL_TAG_AVAILABLE') || 'Доступные ключи тега:';
+                content.appendChild(hint);
+                var list = document.createElement('div');
+                list.style.cssText = 'display:flex;flex-direction:column;gap:4px;margin-bottom:12px;';
+                attrVariants.forEach(function (key) {
+                    addVariantRow(list, key, key, '');
+                });
+                content.appendChild(list);
+            }
+
+            if (nameVariants.length) {
+                var hint2 = document.createElement('div');
+                hint2.style.cssText = 'margin-bottom:6px;color:#667;';
+                hint2.textContent = BX.message('AWZ_ALLXLS_PROFILE_SETTINGS_ADD_COL_TAG_NAMES') ||
+                    'Найденные значения (именованные элементы) — клик по названию подставляет ключ в поле «Свой ключ»:';
+                content.appendChild(hint2);
+                var list2 = document.createElement('div');
+                list2.style.cssText = 'display:flex;flex-direction:column;gap:4px;margin-bottom:12px;max-height:260px;overflow-y:auto;border:1px solid #e0e4e8;border-radius:4px;padding:8px;';
+                nameVariants.forEach(function (entry) {
+                    // строка значения: чекбокс + исходное название (транслит-ключ
+                    // вторым уровнем); клик по названию — подстановка ключа
+                    // в формате «тег name="Название"» в поле «Свой ключ»
+                    var nameForm = tagLocal + ' ' + (self.nameAttr || 'name') + '="' + entry.title + '"';
+                    var row = document.createElement('div');
+                    row.style.cssText = 'display:flex;align-items:flex-start;gap:6px;';
+                    var cb = document.createElement('input');
+                    cb.type = 'checkbox';
+                    cb.value = entry.key;
+                    cb.style.marginTop = '2px';
+                    var nameSpan = document.createElement('span');
+                    nameSpan.style.cssText = 'flex:1;min-width:0;cursor:pointer;';
+                    var isAdded = !!existing[entry.key.toLowerCase()];
+                    if (isAdded) {
+                        cb.checked = true;
+                        cb.disabled = true;
+                        row.style.color = '#999';
+                        nameSpan.textContent = (entry.title || entry.key) + ' — ' +
+                            (BX.message('AWZ_ALLXLS_PROFILE_SETTINGS_ADD_COL_ADDED') || 'уже добавлена');
+                    } else {
+                        cb.checked = false;
+                        checkboxes.push(cb);
+                        nameSpan.textContent = entry.title || entry.key;
+                        BX.bind(nameSpan, 'click', function () {
+                            customInput.value = nameForm;
+                            customInput.focus();
+                        });
+                    }
+                    row.appendChild(cb);
+                    row.appendChild(nameSpan);
+                    list2.appendChild(row);
+                    // транслит-ключ вторым уровнем (мелкий серый, не кликается)
+                    if (entry.title) {
+                        var keySpan = document.createElement('div');
+                        keySpan.style.cssText = 'margin-left:22px;color:#8a94a6;font-size:11px;font-family:monospace;';
+                        keySpan.textContent = entry.key;
+                        list2.appendChild(keySpan);
+                    }
+                    // подключи атрибутов экземпляра (…_unit) — транслитом,
+                    // клик подставляет транслит-ключ
+                    entry.subs.forEach(function (subKey) {
+                        var subRow = document.createElement('div');
+                        subRow.style.cssText = 'display:flex;align-items:flex-start;gap:6px;margin-left:22px;';
+                        var subCb = document.createElement('input');
+                        subCb.type = 'checkbox';
+                        subCb.value = subKey;
+                        subCb.style.marginTop = '2px';
+                        var subSpan = document.createElement('span');
+                        subSpan.style.cssText = 'flex:1;min-width:0;cursor:pointer;font-family:monospace;font-size:11px;';
+                        if (existing[subKey.toLowerCase()]) {
+                            subCb.checked = true;
+                            subCb.disabled = true;
+                            subRow.style.color = '#999';
+                            subSpan.textContent = subKey + ' — ' +
+                                (BX.message('AWZ_ALLXLS_PROFILE_SETTINGS_ADD_COL_ADDED') || 'уже добавлена');
+                        } else {
+                            subCb.checked = false;
+                            checkboxes.push(subCb);
+                            subSpan.textContent = subKey;
+                            BX.bind(subSpan, 'click', function () {
+                                customInput.value = subKey;
+                                customInput.focus();
+                            });
+                        }
+                        subRow.appendChild(subCb);
+                        subRow.appendChild(subSpan);
+                        list2.appendChild(subRow);
+                    });
+                });
+                content.appendChild(list2);
+            }
+
+            if (!attrVariants.length && !nameVariants.length) {
+                var empty = document.createElement('div');
+                empty.style.cssText = 'margin-bottom:12px;color:#667;';
+                empty.textContent = BX.message('AWZ_ALLXLS_PROFILE_SETTINGS_ADD_COL_TAG_EMPTY') || 'У тега не найдено атрибутов и значений в сэмплах файла — добавьте ключ вручную';
+                content.appendChild(empty);
+            }
+
+            var customWrap = document.createElement('div');
+            customWrap.style.cssText = 'display:flex;align-items:center;gap:6px;';
+            var customLabel = document.createElement('span');
+            customLabel.style.whiteSpace = 'nowrap';
+            customLabel.textContent = BX.message('AWZ_ALLXLS_PROFILE_SETTINGS_ADD_COL_TAG_CUSTOM') || 'Свой ключ:';
+            var customInput = document.createElement('input');
+            customInput.type = 'text';
+            customInput.className = 'awz-allxls-input';
+            customInput.placeholder = baseTag + '@атрибут';
+            customInput.style.flex = '1';
+            customWrap.appendChild(customLabel);
+            customWrap.appendChild(customInput);
+            content.appendChild(customWrap);
+
+            // переключение всех активных чекбоксов (после построения списков)
+            BX.bind(toggleBtn, 'click', function () {
+                allChecked = !allChecked;
+                checkboxes.forEach(function (cb) { cb.checked = allChecked; });
+                toggleBtn.textContent = allChecked
+                    ? (BX.message('AWZ_ALLXLS_PROFILE_SETTINGS_ADD_COL_UNCHECK') || 'Снять все')
+                    : (BX.message('AWZ_ALLXLS_PROFILE_SETTINGS_ADD_COL_CHECK') || 'Отметить все');
+            });
+
+            var popupId = 'awz-allxls-add-col-' + this.id + '-' + Math.floor(Math.random() * 1e5);
+            var popup = new BX.PopupWindow(popupId, null, {
+                content: content,
+                titleBar: BX.message('AWZ_ALLXLS_PROFILE_SETTINGS_ADD_COL') || 'Добавить колонку',
+                width: 420,
+                overlay: {opacity: 40},
+                draggable: true,
+                closeByEsc: true,
+                buttons: [
+                    new BX.PopupWindowButton({
+                        text: BX.message('AWZ_ALLXLS_PROFILE_SETTINGS_ADD_COL') || 'Добавить',
+                        className: 'ui-btn ui-btn-primary',
+                        events: {
+                            click: function () {
+                                // актуальная проверка существования (список колонок
+                                // меняется в процессе добавления)
+                                var existsNow = function (key) {
+                                    return (sheet.COLUMNS || []).some(function (c) {
+                                        return (c.HEADER || '').toLowerCase() === String(key).toLowerCase();
+                                    });
+                                };
+                                var added = 0;
+                                var skipped = 0;
+                                checkboxes.forEach(function (cb) {
+                                    if (!cb.checked || cb.disabled) return;
+                                    var key = cb.value;
+                                    // уже добавленные (в т.ч. добавленные в этом
+                                    // диалоге ранее) молча пропускаются — без ошибок
+                                    if (existsNow(key)) { skipped++; return; }
+                                    var res = self.appendCustomColumn(sheet, sheetIndex, key);
+                                    if (res && res !== 'exists') added++;
+                                    else skipped++;
+                                });
+                                var custom = customInput.value;
+                                if (BX.util.trim(custom) !== '') {
+                                    if (existsNow(BX.util.trim(custom))) {
+                                        skipped++;
+                                    } else {
+                                        var resCustom = self.appendCustomColumn(sheet, sheetIndex, custom);
+                                        if (resCustom && resCustom !== 'exists') added++;
+                                        else skipped++;
+                                    }
+                                }
+                                if (added > 0 && sheet._refreshInactiveSelect) sheet._refreshInactiveSelect();
+                                if (skipped > 0) {
+                                    self.notify(
+                                        (BX.message('AWZ_ALLXLS_PROFILE_SETTINGS_ADD_COL_SKIPPED') || 'Пропущено уже существующих колонок') +
+                                        ': ' + skipped,
+                                        'warning'
+                                    );
+                                }
+                                popup.close();
+                            }
+                        }
+                    }),
+                    new BX.PopupWindowButtonLink({
+                        text: BX.message('AWZ_ALLXLS_PROFILE_SETTINGS_CANCEL') || 'Отменить',
+                        className: 'ui-btn ui-btn-link',
+                        events: {
+                            click: function () {
+                                popup.close();
+                            }
+                        }
+                    })
+                ]
+            });
+            popup.show();
+        },
+
+        /**
+         * Нормализация ключа колонки: поддерживаются обе формы записи —
+         * полная по названию (`param name="Код ETIM"`, атрибут = nameAttr)
+         * и транслит (`param_kod_etim`). Форма по названию конвертируется
+         * в транслит-ключ (именованные ключи ридера строятся от имени тега).
+         */
+        normalizeColumnKey: function (header) {
+            var h = BX.util.trim(header || '');
+            var m = /^([A-Za-z0-9_@\-]+)\s+([A-Za-z0-9_@\-]+)\s*=\s*["'](.+?)["']\s*$/.exec(h);
+            if (m) {
+                var attr = m[2].toLowerCase();
+                var trans = this.translit(m[3]);
+                var tag = this.translit(m[1]);
+                if (attr === String(this.nameAttr || 'name').toLowerCase() && trans !== '' && tag !== '') {
+                    return tag + '_' + trans;
+                }
+            }
+            return h;
+        },
+
+        /**
+         * Добавление динамической колонки в конец списка листа.
+         * @returns object|'exists'|null добавленная колонка / дубликат / пустой ключ
+         */
+        appendCustomColumn: function (sheet, sheetIndex, header) {
+            var self = this;
+            header = self.normalizeColumnKey(header);
+            if (header === '') return null;
+            // уникальность ключа в листе (без учета регистра)
+            var exists = (sheet.COLUMNS || []).some(function (col) {
+                return (col.HEADER || '').toLowerCase() === header.toLowerCase();
+            });
+            if (exists) return 'exists';
+            // свободный позиционный индекс (выравнивание строк идет по HEADER,
+            // поэтому важно только отсутствие коллизий col_N)
+            var maxIdx = -1;
+            (sheet.COLUMNS || []).forEach(function (col) {
+                var m = /^col_(\d+)$/.exec(col.KEY || '');
+                if (m) {
+                    var idx = parseInt(m[1], 10);
+                    if (idx > maxIdx) maxIdx = idx;
+                }
+            });
+            var newIdx = maxIdx + 1;
+            var col = {
+                KEY: 'col_' + newIdx,
+                INDEX: newIdx,
+                LETTER: String(newIdx + 1),
+                HEADER: header,
+                SAMPLE: '',
+                SAMPLES: [],
+                INCLUDE: 'Y',
+                ALIAS: self.translit(header),
+                MAPS: [],
+                MAP_SETTINGS: [],
+                CUSTOM: 'Y'
+            };
+            sheet.COLUMNS.push(col);
+            var tbody = sheet._tbody;
+            if (tbody) {
+                var tr = self.renderColumnRow(sheetIndex, col, sheet);
+                sheet._rows[col.KEY] = {row: tr, col: col};
+                tbody.appendChild(tr);
+                self.applyColumnState(sheet, sheetIndex, col);
+            }
+            return col;
         },
 
         /**
@@ -726,6 +1393,8 @@
 
             BX.bind(gear, 'click', function () {
                 var fieldValue = select.value;
+                // псевдозначения (__autoprops, __new:*) — настроек не имеют
+                if (!fieldValue || fieldValue.indexOf('__') === 0) return;
                 var wrap = item.parentNode;
                 var indexkey = 0;
                 if (wrap) {
@@ -875,6 +1544,39 @@
         },
 
         /**
+         * Выбор опции «Автосоздание свойств из JSON-агрегата» в селекте
+         * сопоставления: превращает текущий пункт в полноценное сопоставление
+         * AUTOPROPS (со шестеренкой настроек и правилами обработки значений).
+         */
+        onAutopropsSelectChange: function (select) {
+            if (select.__awzAutopropsLock) return;
+            var val = select.value || '';
+            if (val !== '__autoprops') return;
+            // блокировка от повторного входа (нативный + jQuery change)
+            select.__awzAutopropsLock = true;
+            setTimeout(function () { select.__awzAutopropsLock = false; }, 300);
+            // превращаем пункт в реальное сопоставление AUTOPROPS
+            select.value = 'AUTOPROPS';
+            select.setAttribute('data-map-value', 'AUTOPROPS');
+            var item = select.closest ? select.closest('.awz-allxls-map-item') : null;
+            if (item) {
+                if (!item._mapSettings || typeof item._mapSettings !== 'object') item._mapSettings = {};
+                item._mapSettings.AUTOPROPS_TYPE = item._mapSettings.AUTOPROPS_TYPE || 'S';
+                this.updateMapItemInfo(item);
+                var gear = item.querySelector('.awz-allxls-map-item__gear');
+                if (gear) gear.classList.add('awz-allxls-map-item__gear--active');
+            }
+            if (window.jQuery && window.jQuery.fn && window.jQuery.fn.select2) {
+                window.jQuery(select).trigger('change.select2');
+            }
+            this.notify(
+                (BX.message('AWZ_ALLXLS_PROFILE_SETTINGS_AUTOPROPS_ENABLED') || 'Автосоздание свойств из JSON-агрегата добавлено как сопоставление') +
+                ' — ' + (BX.message('AWZ_ALLXLS_PROFILE_SETTINGS_AUTOPROPS_SAVE') || 'настройки — по шестеренке'),
+                'success'
+            );
+        },
+
+        /**
          * Пустой селект соответствия поля (заполняется на следующих этапах)
          */
         createMapSelect: function (col) {
@@ -911,6 +1613,33 @@
                 select.appendChild(emptyOption);
             }
             var self = this;
+            // группа «Автосоздание свойств» — первым пунктом списка (только
+            // для профилей инфоблоков): выбор превращает пункт в сопоставление
+            // AUTOPROPS (шестеренка — настройки: тип создаваемого свойства,
+            // unit, префикс кода; значения проходят правила обработки)
+            if (this.iblockId > 0) {
+                var autoGroup = document.createElement('optgroup');
+                autoGroup.label = BX.message('AWZ_ALLXLS_PROFILE_SETTINGS_AUTOPROPS_GROUP') || 'Автосоздание свойств';
+                var autoOption = document.createElement('option');
+                autoOption.value = '__autoprops';
+                autoOption.textContent = (BX.message('AWZ_ALLXLS_PROFILE_SETTINGS_AUTOPROPS') || 'Автосоздание свойств из JSON-агрегата') +
+                    ' (' + (BX.message('AWZ_ALLXLS_PROFILE_SETTINGS_AUTOPROPS_ADD') || 'добавить как сопоставление') + ')';
+                autoGroup.appendChild(autoOption);
+                select.appendChild(autoGroup);
+                if (!select.__awzAutopropsBound) {
+                    select.__awzAutopropsBound = true;
+                    // select2 4.x триггерит change только через jQuery —
+                    // вешаем обработчик на оба механизма (как в NewProp)
+                    BX.bind(select, 'change', function () {
+                        self.onAutopropsSelectChange(select);
+                    });
+                    if (window.jQuery) {
+                        window.jQuery(select).on('change', function () {
+                            self.onAutopropsSelectChange(select);
+                        });
+                    }
+                }
+            }
             (this.fieldsGroups || []).forEach(function (group) {
                 if (!group.ITEMS || !group.ITEMS.length) return;
                 var optgroup = document.createElement('optgroup');
@@ -1036,7 +1765,8 @@
                         for (var s = 0; s < items.length; s++) {
                             var sel = items[s].querySelector('select.awz-allxls-grid__map-select');
                             var val = sel ? BX.util.trim(sel.value) : '';
-                            if (val === '') continue;
+                            // псевдозначения (__autoprops, __new:*, ...) — не сопоставления
+                            if (val === '' || val.indexOf('__') === 0) continue;
                             maps.push(val);
                             // индивидуальные настройки каждого сопоставления (из всплывающего окна)
                             var st = items[s]._mapSettings || {};
@@ -1058,6 +1788,13 @@
                                 SECTION_LEVEL_DELIM: st.SECTION_LEVEL_DELIM || '/',
                                 SEARCH_USE: st.SEARCH_USE === 'Y' ? 'Y' : 'N',
                                 SEARCH_MODE: st.SEARCH_MODE || 'eq',
+                                // сопоставление AUTOPROPS (автосоздание свойств):
+                                // тип создаваемых свойств, unit, префикс кода
+                                AUTOPROPS_TYPE: st.AUTOPROPS_TYPE || 'S',
+                                AUTOPROPS_CREATE: st.AUTOPROPS_CREATE === 'N' ? 'N' : 'Y',
+                                AUTOPROPS_UNIT: st.AUTOPROPS_UNIT === 'N' ? 'N' : 'Y',
+                                AUTOPROPS_NAME_UNIT: st.AUTOPROPS_NAME_UNIT === 'Y' ? 'Y' : 'N',
+                                AUTOPROPS_PREFIX: st.AUTOPROPS_PREFIX || '',
                                 REPLACE: (st.REPLACE || []).map(function (rule) {
                                     return {
                                         MODE: rule.MODE === 'neq' ? 'neq' : 'eq',
@@ -1086,6 +1823,7 @@
                         ALIAS: col.ALIAS || self.translit(col.HEADER || ''),
                         HEADER: col.HEADER || "",
                         LETTER: col.LETTER || "",
+                        CUSTOM: col.CUSTOM === 'Y' ? 'Y' : 'N',
                         MAPS: maps,
                         MAP_SETTINGS: mapSettings
                     };
@@ -1102,7 +1840,14 @@
                 });
             });
 
-            return {id: this.id, sheets: sheets};
+            var autoProps = this.__autoProps || this.autoProps || 'N';
+            return {
+                id: this.id,
+                sheets: sheets,
+                auto_props: autoProps,
+                // привязки категорий файла к разделам инфоблока (CAT_TREE.BIND)
+                cat_bind: this.catBind
+            };
         },
 
         save: function (redirect) {

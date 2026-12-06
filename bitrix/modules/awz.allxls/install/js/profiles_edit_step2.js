@@ -95,6 +95,8 @@
             if (ttlSel) data.file_cache_lifetime = parseInt(ttlSel.value, 10) || 0;
             var maxParams = document.getElementById('AWZ_ALLXLS_PROFILE_MAX_PARAMS');
             if (maxParams) data.max_params = parseInt(maxParams.value, 10) || 0;
+            var nameAttr = document.getElementById('AWZ_ALLXLS_PROFILE_NAME_ATTR');
+            if (nameAttr) data.name_attr = BX.util.trim(nameAttr.value);
             var delimType = form.querySelector('[name="CSV_DELIMITER_TYPE"]');
             var delimCustom = form.querySelector('[name="CSV_DELIMITER_CUSTOM"]');
             if (delimType) {

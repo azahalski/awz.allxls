@@ -28,6 +28,7 @@
         this.id = parseInt(options.id, 10) || 0;
         this.listUrl = options.listUrl || '/bitrix/admin/awz_allxls_profiles_list.php';
         this.processAction = options.processAction || 'awz:allxls.api.pimport.import';
+        this.pauseAction = options.pauseAction || 'awz:allxls.api.pimport.runpause';
         this.barId = options.barId || 'awz_allxls_profile_process_bar';
         this.statusId = options.statusId || 'awz_allxls_profile_process_status';
         this.itemId = options.itemId || 'awz_allxls_profile_process_item';
@@ -47,7 +48,6 @@
         this.hitTimeId = options.hitTimeId || 'awz_allxls_profile_process_hit_time';
         this.requestDelayId = options.requestDelayId || 'awz_allxls_profile_process_request_delay';
         this.timeId = options.timeId || 'awz_allxls_profile_process_time';
-        this.columnsId = options.columnsId || 'awz_allxls_profile_process_columns';
         this.stopBtnId = options.stopBtnId || 'awz_allxls_profile_process_stop';
 
         this.progressBar = null;
@@ -147,9 +147,6 @@
                 if (this.processed > 0 && this.interrupted.DONE !== 'Y') {
                     // кнопка «Запустить» доступна только при новом запуске
                     if (btn) btn.style.display = 'none';
-                    if (this.interrupted.COL_STATS) {
-                        this.renderColumns(this.topColumnsFromState(this.interrupted.COL_STATS));
-                    }
                     this.updateProgressBar();
                     if (this.interrupted.SOURCE !== 'cron') {
                         this.setStatus(BX.message('AWZ_ALLXLS_PROFILE_PROCESS_INTERRUPTED')
@@ -263,26 +260,6 @@
             if (percent > 0) this.percent = percent;
             this.renderStats();
             this.updateProgressBar();
-        },
-
-        /**
-         * Топ-10 колонок из сохраненного состояния.
-         */
-        topColumnsFromState: function (colStats) {
-            var list = [];
-            for (var alias in colStats) {
-                if (colStats.hasOwnProperty(alias)) {
-                    list.push({
-                        alias: alias,
-                        name: colStats[alias].name || '',
-                        fields: colStats[alias].fields || '',
-                        time: colStats[alias].time || 0,
-                        count: colStats[alias].count || 0
-                    });
-                }
-            }
-            list.sort(function (a, b) { return b.time - a.time; });
-            return list.slice(0, 10);
         },
 
         /**
@@ -584,6 +561,10 @@
             this.stopped = true;
             var stopBtn = document.getElementById(this.stopBtnId);
             if (stopBtn) stopBtn.style.opacity = '0.5';
+            // история запусков: активный прогон — пауза (fire-and-forget)
+            if (this.pauseAction && this.id > 0) {
+                BX.ajax.runAction(this.pauseAction, {data: {id: this.id}});
+            }
         },
 
         /**
@@ -693,10 +674,6 @@
                 this.renderDebug(data.debug, data.item || null);
             }
 
-            if (data.columns && data.columns.length) {
-                this.renderColumns(data.columns);
-            }
-
             this.updateProgressBar();
 
             if (data.done) {
@@ -725,48 +702,6 @@
             } else {
                 this.tickDelayed();
             }
-        },
-
-        /**
-         * Топ-10 самых нагруженных колонок по времени обработки.
-         */
-        renderColumns: function (columns) {
-            var node = document.getElementById(this.columnsId);
-            if (!node) return;
-            if (!columns || !columns.length) {
-                node.innerHTML = '';
-                return;
-            }
-            var html = '<div class="awz-allxls-card__title" style="font-size:14px;">'
-                + BX.util.htmlspecialchars(BX.message('AWZ_ALLXLS_PROFILE_PROCESS_COLUMNS'))
-                + '</div><div style="overflow-x:auto;"><table style="margin-top:6px;border-collapse:collapse;min-width:680px;">'
-                + '<tr style="background:#e8edf3;">'
-                + '<th style="padding:4px 10px;border:1px solid #e0e5ea;text-align:left;white-space:nowrap;">#</th>'
-                + '<th style="padding:4px 10px;border:1px solid #e0e5ea;text-align:left;white-space:nowrap;">'
-                + BX.util.htmlspecialchars(BX.message('AWZ_ALLXLS_PROFILE_PROCESS_COL_ALIAS')) + '</th>'
-                + '<th style="padding:4px 10px;border:1px solid #e0e5ea;text-align:left;white-space:nowrap;">'
-                + BX.util.htmlspecialchars(BX.message('AWZ_ALLXLS_PROFILE_PROCESS_COL_NAME')) + '</th>'
-                + '<th style="padding:4px 10px;border:1px solid #e0e5ea;text-align:left;white-space:nowrap;max-width:300px;overflow-wrap:anywhere;">'
-                + BX.util.htmlspecialchars(BX.message('AWZ_ALLXLS_PROFILE_PROCESS_COL_FIELDS')) + '</th>'
-                + '<th style="padding:4px 10px;border:1px solid #e0e5ea;text-align:left;white-space:nowrap;">'
-                + BX.util.htmlspecialchars(BX.message('AWZ_ALLXLS_PROFILE_PROCESS_COL_TIME')) + '</th>'
-                + '<th style="padding:4px 10px;border:1px solid #e0e5ea;text-align:left;white-space:nowrap;">'
-                + BX.util.htmlspecialchars(BX.message('AWZ_ALLXLS_PROFILE_PROCESS_COL_COUNT')) + '</th>'
-                + '</tr>';
-            columns.forEach(function (col, idx) {
-                var bg = (idx % 2 === 0) ? '#ffffff' : '#f2f5f9';
-                var cell = 'padding:4px 10px;border:1px solid #e0e5ea;';
-                html += '<tr style="background:' + bg + ';">'
-                    + '<td style="' + cell + '">' + (idx + 1) + '</td>'
-                    + '<td style="' + cell + 'white-space:nowrap;">' + BX.util.htmlspecialchars(String(col.alias)) + '</td>'
-                    + '<td style="' + cell + '">' + BX.util.htmlspecialchars(String(col.name || '')) + '</td>'
-                    + '<td style="' + cell + 'max-width:300px;overflow-wrap:anywhere;">' + BX.util.htmlspecialchars(String(col.fields || '')) + '</td>'
-                    + '<td style="' + cell + 'white-space:nowrap;"><b>' + (Math.round(col.time * 10000) / 10000) + '</b> сек</td>'
-                    + '<td style="' + cell + 'white-space:nowrap;">' + col.count + '</td>'
-                    + '</tr>';
-            });
-            html += '</table></div>';
-            node.innerHTML = html;
         },
 
         updateProgressBar: function () {

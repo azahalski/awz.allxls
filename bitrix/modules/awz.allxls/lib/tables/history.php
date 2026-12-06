@@ -26,6 +26,10 @@ class HistoryTable extends DataManager
     public const ACTION_ADD = 'add';
     public const ACTION_UPDATE = 'update';
     public const ACTION_DELETE = 'delete';
+    /** импорт создал раздел инфоблока (откат — удаление раздела) */
+    public const ACTION_SECTION_ADD = 'section';
+    /** импорт создал свойство инфоблока (откат — удаление свойства) */
+    public const ACTION_PROPERTY_ADD = 'prop';
 
     public static function getTableName(): string
     {

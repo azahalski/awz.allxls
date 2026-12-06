@@ -10,6 +10,8 @@ use Awz\Allxls\Access\AccessController;
 
 class Genhook extends \Bitrix\Main\Engine\Controller {
 
+    use Utf8ErrorTrait;
+
     public function __construct(Request $request = null)
     {
         Loader::includeModule('awz.allxls');

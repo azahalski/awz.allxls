@@ -6,6 +6,7 @@ use Bitrix\Main\Loader;
 use Bitrix\Main\Localization\Loc;
 use Bitrix\Main\Type\DateTime;
 use Awz\Allxls\Tables\ProfilesTable;
+use Awz\Allxls\Tables\RunLogTable;
 use Awz\Allxls\Api\Pimport;
 use Awz\Allxls\Api\Pexport;
 use Awz\Allxls\Logger;
@@ -46,6 +47,12 @@ class Runner
     /** @var int дедлайн всего процесса (time(), 0 — без ограничения) */
     protected int $processDeadline = 0;
 
+    /** @var string способ запуска прогонов (для журнала запусков): agent|cron|explicit */
+    protected string $source = 'cron';
+
+    /** @var int ID записи прогона в журнале запусков (RunLogTable) текущего cron-прогона */
+    protected int $currentRunLogId = 0;
+
     /** @var array результат последнего запуска (для CLI-вывода) */
     protected array $log = [];
 
@@ -79,6 +86,10 @@ class Runner
         $this->log = [];
         $ids = array_values(array_unique(array_filter(array_map('intval', $ids))));
         if (empty($ids)) return $this->log;
+        // журнал запусков: способ запуска — явный вызов по списку ID
+        if ($explicit) {
+            $this->source = 'explicit';
+        }
 
         foreach ($ids as $id) {
             if ($this->processDeadline > 0 && time() >= $this->processDeadline) {
@@ -122,6 +133,8 @@ class Runner
             }
             $ids[] = (int)$row['ID'];
         }
+        // журнал запусков: способ запуска — агент Bitrix
+        $this->source = ($mode === 'agent') ? 'agent' : 'cron';
         return $this->exec($ids);
     }
 
@@ -454,6 +467,12 @@ class Runner
         // дата последнего запуска — время старта
         ProfilesTable::update($id, ['DATE_LAST_RUN' => new DateTime()]);
 
+        // история запусков: фиксация старта прогона
+        // (до завершения — статус run, итог пишет RunLogTable::logFinish)
+        $runLogId = RunLogTable::logStart($id, (string)($profile['TYPE'] ?? 'import'), $this->source, RunLogTable::STATUS_RUN);
+        $this->currentRunLogId = $runLogId;
+        $runLogStart = time();
+
         // пошаговый режим: CRON_HIT_TIME>0 — за один вызов обрабатываем не более
         // указанного числа секунд (состояние в PROCESS продолжает ход на следующем вызове)
         $stepTime = max(0, (int)($profile['CRON_HIT_TIME'] ?? 0));
@@ -485,9 +504,29 @@ class Runner
             $res['status'] = $runResult['status'];
             $res['message'] = $runResult['message'];
             $res['stats'] = $runResult['stats'];
+            if (isset($runResult['metrics']) && is_array($runResult['metrics'])) {
+                $res['metrics'] = $runResult['metrics'];
+            }
         } catch (\Throwable $e) {
             $res['status'] = 'error';
             $res['message'] = $e->getMessage();
+        }
+
+        // история запусков: фиксация итогов прогона
+        try {
+            $metrics = is_array($res['metrics'] ?? null) ? $res['metrics'] : [];
+            RunLogTable::logFinish(
+                $runLogId,
+                $res['status'],
+                (string)$res['message'],
+                (float)($metrics['percent'] ?? 0),
+                (int)($metrics['processed'] ?? 0),
+                (int)($metrics['total'] ?? 0),
+                (int)($metrics['errors'] ?? 0),
+                is_array($res['stats']) ? $res['stats'] : null,
+                (time() - $runLogStart)
+            );
+        } catch (\Throwable $e) {
         }
 
         // снятие блокировки + метрики завершения
@@ -562,6 +601,10 @@ class Runner
             $hit = $runTimeLimit;
         }
         $controller = new Pimport();
+        // история хитов: шаги привязываются к записи прогона (runLogId)
+        if ($this->currentRunLogId > 0) {
+            $controller->setRunLogId($this->currentRunLogId);
+        }
         return $this->runController(
             $controller,
             'import',
@@ -606,6 +649,10 @@ class Runner
             $hit = $runTimeLimit;
         }
         $controller = new Pexport();
+        // история хитов: шаги привязываются к записи прогона (runLogId)
+        if ($this->currentRunLogId > 0) {
+            $controller->setRunLogId($this->currentRunLogId);
+        }
         return $this->runController(
             $controller,
             'export',
@@ -695,6 +742,7 @@ class Runner
                 'status' => 'error',
                 'message' => implode('; ', array_unique($errors)),
                 'stats' => is_array($last) ? $this->statsFromResult($last) : [],
+                'metrics' => $this->metricsFromResult($last),
             ];
         }
 
@@ -704,6 +752,35 @@ class Runner
             'status' => $done ? 'done' : 'step',
             'message' => $done ? '' : Loc::getMessage('AWZ_ALLXLS_CRON_RUN_STEP_CONT'),
             'stats' => is_array($last) ? $this->statsFromResult($last) : [],
+            'metrics' => $this->metricsFromResult($last, $done),
+        ];
+    }
+
+    /**
+     * Метрики прогона из ответа последнего хита (процент, обработано/всего, ошибки).
+     * @param array|null $result
+     * @param bool|null $done true — прогон завершен (percent 100), null — как в результате
+     * @return array
+     */
+    protected function metricsFromResult(?array $result, ?bool $done = null): array
+    {
+        if (!is_array($result)) {
+            return ['percent' => 0, 'processed' => 0, 'total' => 0, 'errors' => 0];
+        }
+        $percent = (float)($result['percent'] ?? 0);
+        $doneFlag = ($done !== null) ? $done : !empty($result['done']);
+        if ($doneFlag) {
+            $percent = 100;
+        }
+        $errorsCount = 0;
+        if (isset($result['errors']) && is_array($result['errors'])) {
+            $errorsCount = count($result['errors']);
+        }
+        return [
+            'percent' => $percent,
+            'processed' => (int)($result['processed'] ?? 0),
+            'total' => (int)($result['total'] ?? 0),
+            'errors' => $errorsCount,
         ];
     }
 

@@ -13,6 +13,7 @@
         this.id = parseInt(options.id, 10) || 0;
         this.listUrl = options.listUrl || '/bitrix/admin/awz_allxls_profiles_list.php';
         this.processAction = options.processAction || 'awz:allxls.api.pexport.export';
+        this.pauseAction = options.pauseAction || 'awz:allxls.api.pexport.runpause';
         this.barId = options.barId || 'awz_allxls_profile_process_bar';
         this.statusId = options.statusId || 'awz_allxls_profile_process_status';
         this.itemId = options.itemId || 'awz_allxls_profile_process_item';
@@ -320,6 +321,10 @@
             this.stopped = true;
             var stopBtn = document.getElementById(this.stopBtnId);
             if (stopBtn) stopBtn.style.opacity = '0.5';
+            // история запусков: активный прогон — пауза (fire-and-forget)
+            if (this.pauseAction && this.id > 0) {
+                BX.ajax.runAction(this.pauseAction, {data: {id: this.id}});
+            }
         },
 
         showStopLink: function (show) {

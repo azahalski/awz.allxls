@@ -1,4 +1,4 @@
-<?php
+﻿<?php
 $MESS['AWZ_ALLXLS_S_PROFILES_EDIT_TITLE'] = 'Профиль экспорта/импорта';
 $MESS['AWZ_ALLXLS_S_PROFILES_EDIT_STEP1_NEW'] = 'Создание профиля — этап 1';
 $MESS['AWZ_ALLXLS_S_PROFILES_EDIT_STEP1_EDIT'] = 'Профиль — основные параметры';
@@ -295,8 +295,31 @@ $MESS['AWZ_ALLXLS_S_PROFILES_EDIT_CRON_STEP_TIME'] = 'Время одного ш
 $MESS['AWZ_ALLXLS_S_PROFILES_EDIT_CRON_STEP_HINT'] = 'Пошаговый режим: обработка за один вызов ограничивается указанным временем (20 сек, 1 мин...), остальное — на следующем вызове агента/crontab. «Обработка до завершения» — профиль обрабатывается целиком за один вызов.';
 $MESS['AWZ_ALLXLS_S_PROFILES_EDIT_CRON_PAUSE'] = 'Пауза после завершения';
 $MESS['AWZ_ALLXLS_S_PROFILES_EDIT_CRON_PAUSE_HINT'] = 'После полного завершения обработки (done) профиль не запускается повторно указанное время (например, 2 часа) — даже если задание crontab вызывается чаще. Отсчет — с момента завершения прогона.';
-$MESS['AWZ_ALLXLS_S_PROFILES_EDIT_MAX_PARAMS'] = 'Макс. количество колонок из файла';
-$MESS['AWZ_ALLXLS_S_PROFILES_EDIT_MAX_PARAMS_DESC'] = 'Ограничение количества колонок (параметров) из файла импорта в настройках сопоставления (шаг 3). Колонки сверх лимита не показываются и не сохраняются. 0 — без ограничения';
+$MESS['AWZ_ALLXLS_S_PROFILES_EDIT_MAX_PARAMS'] = 'Макс. кол-во множественных колонок';
+$MESS['AWZ_ALLXLS_S_PROFILES_EDIT_MAX_PARAMS_DESC'] = 'Ограничение количества динамически формируемых колонок именованных элементов (например <param name="..."> или <warehouse name="...">) в строке для XML/YML. Первые N элементов формируют индивидуальные колонки (param_dlina, warehouse_samara), остальные учитываются только в общих значениях и JSON-агрегате. По умолчанию 10';
+$MESS['AWZ_ALLXLS_S_PROFILES_EDIT_NAME_ATTR'] = 'Имя атрибута с названием (XML)';
+$MESS['AWZ_ALLXLS_S_PROFILES_EDIT_NAME_ATTR_DESC'] = 'Атрибут XML-элемента, значение которого формирует именованные ключи (по умолчанию name): <param name="длина">10</param> -> колонка param_dlina. Можно указать другой атрибут (например type или title)';
+$MESS['AWZ_ALLXLS_S_PROFILES_EDIT_STEP3_ADD_COL'] = 'Добавить колонку';
+$MESS['AWZ_ALLXLS_S_PROFILES_EDIT_STEP3_ADD_COL_HINT'] = 'Ключ колонки, например offer_warehouse@name — атрибут name вложенного тега warehouse';
+$MESS['AWZ_ALLXLS_S_PROFILES_EDIT_STEP3_ADD_COL_PROMPT'] = 'Ключ колонки (например offer_warehouse@name — атрибут вложенного тега):';
+$MESS['AWZ_ALLXLS_S_PROFILES_EDIT_STEP3_ADD_COL_EXISTS'] = 'Колонка с таким ключом уже есть в листе';
+$MESS['AWZ_ALLXLS_S_PROFILES_EDIT_STEP3_ADD_COL_TAG'] = 'Добавить динамическую колонку из тега';
+$MESS['AWZ_ALLXLS_S_PROFILES_EDIT_STEP3_ADD_COL_TAG_TITLE'] = 'Динамические колонки тега';
+$MESS['AWZ_ALLXLS_S_PROFILES_EDIT_STEP3_ADD_COL_TAG_AVAILABLE'] = 'Доступные ключи тега:';
+$MESS['AWZ_ALLXLS_S_PROFILES_EDIT_STEP3_ADD_COL_TAG_NAMES'] = 'Найденные значения (именованные элементы):';
+$MESS['AWZ_ALLXLS_S_PROFILES_EDIT_STEP3_ADD_COL_TAG_EMPTY'] = 'У тега не найдено атрибутов и значений в сэмплах файла — добавьте ключ вручную';
+$MESS['AWZ_ALLXLS_S_PROFILES_EDIT_STEP3_ADD_COL_TAG_CUSTOM'] = 'Свой ключ:';
+$MESS['AWZ_ALLXLS_S_PROFILES_EDIT_STEP3_ADD_COL_ADDED'] = 'уже добавлена';
+$MESS['AWZ_ALLXLS_S_PROFILES_EDIT_STEP3_ADD_COL_CHECK'] = 'Отметить все';
+$MESS['AWZ_ALLXLS_S_PROFILES_EDIT_STEP3_ADD_COL_UNCHECK'] = 'Снять все';
+$MESS['AWZ_ALLXLS_S_PROFILES_EDIT_STEP3_ADD_COL_SKIPPED'] = 'Пропущено уже существующих колонок';
+$MESS['AWZ_ALLXLS_S_PROFILES_EDIT_STEP3_AUTOPROPS_GROUP'] = 'Автосоздание свойств';
+$MESS['AWZ_ALLXLS_S_PROFILES_EDIT_STEP3_AUTOPROPS'] = 'Автосоздание свойств из JSON-агрегата';
+$MESS['AWZ_ALLXLS_S_PROFILES_EDIT_STEP3_AUTOPROPS_ON'] = 'включено';
+$MESS['AWZ_ALLXLS_S_PROFILES_EDIT_STEP3_AUTOPROPS_OFF'] = 'выключено';
+$MESS['AWZ_ALLXLS_S_PROFILES_EDIT_STEP3_AUTOPROPS_ENABLED'] = 'Автосоздание свойств из JSON-агрегата включено';
+$MESS['AWZ_ALLXLS_S_PROFILES_EDIT_STEP3_AUTOPROPS_DISABLED'] = 'Автосоздание свойств из JSON-агрегата выключено';
+$MESS['AWZ_ALLXLS_S_PROFILES_EDIT_STEP3_AUTOPROPS_SAVE'] = 'сохраните настройки';
 
 $MESS['AWZ_ALLXLS_S_PROFILES_EDIT_STEP4_HISTORY_MODE'] = 'Журнал изменений: хранение';
 $MESS['AWZ_ALLXLS_S_PROFILES_EDIT_STEP4_HELP_HISTORY_MODE'] = 'Собственное правило хранения журнала изменений для этого профиля (независимо от настроек модуля). «Как в настройках модуля» — используется общий срок хранения. «Срок, дней» — записи старше указанного числа дней удаляются суточным агентом. «Запусков» — хранятся записи только последних N запусков импорта.';

@@ -20,6 +20,8 @@ use PhpOffice\PhpSpreadsheet\Cell\Coordinate;
 
 class Profiles extends \Bitrix\Main\Engine\Controller {
 
+    use Utf8ErrorTrait;
+
     /**
      * Constructor Controller.
      * @param Request|null $request
@@ -126,7 +128,7 @@ class Profiles extends \Bitrix\Main\Engine\Controller {
         $viewActions = [
             'settings' => true, 'filecachestatus' => true, 'fields' => true,
             'cronstatus' => true, 'externals' => true, 'externalinfo' => true,
-            'propertycheck' => true, 'ufcheck' => true,
+            'propertycheck' => true, 'ufcheck' => true, 'sectree' => true,
         ];
         // изменение: право ADD (создание/копирование) или EDIT
         $addActions = ['save' => true, 'copy' => true];
@@ -363,10 +365,10 @@ class Profiles extends \Bitrix\Main\Engine\Controller {
      *
       * @param int $id ID профиля
       * @param string $file_path путь к файлу относительно корня сайта
-      * @param int $max_params максимальное количество колонок (параметров) из файла импорта (0 — без ограничения)
+      * @param int $max_params максимум динамических ключей именованных элементов одного тега для XML/YML (по умолчанию 10; 0 — значение по умолчанию)
       * @return array|null
       */
-    public function saveFileAction(int $id = 0, string $file_path = '', string $proxy = '', string $csv_delimiter = ',', string $dest_type = 'iblock', int $iblock_id = 0, int $hlblock_id = 0, string $orm_file = '', string $csv_encoding = 'utf8', string $csv_encoding_custom = '', string $xml_paths = '', int $file_cache_lifetime = -1, string $file_ext = '', int $max_params = 0, string $export_filter = '')
+    public function saveFileAction(int $id = 0, string $file_path = '', string $proxy = '', string $csv_delimiter = ',', string $dest_type = 'iblock', int $iblock_id = 0, int $hlblock_id = 0, string $orm_file = '', string $csv_encoding = 'utf8', string $csv_encoding_custom = '', string $xml_paths = '', int $file_cache_lifetime = -1, string $file_ext = '', int $max_params = 10, string $export_filter = '', string $name_attr = '')
     {
         $id = (int)$id;
         if ($this->cronLockedGuard($id)) return null;
@@ -495,10 +497,17 @@ class Profiles extends \Bitrix\Main\Engine\Controller {
             $isExternal = ProfilesHelper::isExternalPath($filePath);
             $isExport = (($profile['TYPE'] ?? 'import') === 'export');
             if ($isExport) {
-                // экспорт: файл выгрузки создается при экспорте, проверяем только путь и расширение
+                // экспорт: файл выгрузки создается при экспорте, проверяем только путь и расширение.
+                // upload может быть символической ссылкой/вне document root и
+                // upload_dir может отличаться — путь нормализуется через
+                // realpath (абсолютные пути тоже принимаются)
                 $ext = strtolower(pathinfo($filePath, PATHINFO_EXTENSION));
+                $normalizedPath = ProfilesHelper::normalizeUploadRelPath($filePath);
+                // '..' в пути запрещено (переход на уровень выше)
                 if (!in_array($ext, ['csv', 'xlsx', 'json', 'xml'], true)
-                    || strpos($filePath, '/upload/awz.allxls/') !== 0) {
+                    || $normalizedPath === ''
+                    || strpos($filePath, '..') !== false
+                    || strpos($normalizedPath, ProfilesHelper::getUploadDirRel().'/awz.allxls/') !== 0) {
                     $this->addError(new \Bitrix\Main\Error(
                         Loc::getMessage('AWZ_ALLXLS_API_PROFILES_FILE_EXPORT_INVALID'),
                         'FILE_EXPORT_INVALID'
@@ -511,7 +520,38 @@ class Profiles extends \Bitrix\Main\Engine\Controller {
                 // внешний источник: локальная проверка не требуется,
                 // файл скачивается в кеш на cron/агенте (шаг 3 ждет кеш)
             } else {
-                $absPath = \Bitrix\Main\Application::getDocumentRoot().$filePath;
+                // путь формируется относительно document_root; '..' запрещено
+                // (переход на уровень выше); upload может быть символической
+                // ссылкой/вне document root — проверка вхождения в document
+                // root не выполняется, realpath используется для нормализации
+                // и проверки расширения
+                if (strpos($filePath, '..') !== false) {
+                    $this->addError(new \Bitrix\Main\Error(
+                        Loc::getMessage('AWZ_ALLXLS_API_PROFILES_FILE_INVALID'),
+                        'FILE_INVALID'
+                    ));
+                    return null;
+                }
+                $docRoot = rtrim(\Bitrix\Main\Application::getDocumentRoot(), '/\\');
+                // нормализация разделителей: обратные слеши → прямые,
+                // двойные слеши → одинарные; путь всегда с ведущим '/' —
+                // склейка с document root (без конечного слеша) корректна
+                // и для относительных путей без начального слеша
+                $filePath = str_replace('\\', '/', $filePath);
+                $filePath = preg_replace('#/+#', '/', (string)$filePath);
+                if ($filePath !== '' && $filePath[0] !== '/') {
+                    $filePath = '/'.$filePath;
+                }
+                // абсолютный путь внутри document root — нормализуем к относительному
+                if (preg_match('#^([A-Za-z]:/|/)#', $filePath)) {
+                    $realInput = realpath($filePath);
+                    $realDocRoot = realpath($docRoot);
+                    if ($realInput !== false && $realDocRoot !== false
+                        && strpos(str_replace('\\', '/', $realInput), str_replace('\\', '/', $realDocRoot).'/') === 0) {
+                        $filePath = '/'.ltrim(str_replace('\\', '/', substr($realInput, strlen($realDocRoot))), '/');
+                    }
+                }
+                $absPath = $docRoot.$filePath;
                 if (!file_exists($absPath) || !is_file($absPath)) {
                     $this->addError(new \Bitrix\Main\Error(
                         Loc::getMessage('AWZ_ALLXLS_API_PROFILES_FILE_NOT_EXISTS'),
@@ -519,14 +559,11 @@ class Profiles extends \Bitrix\Main\Engine\Controller {
                     ));
                     return null;
                 }
-                // файл только внутри document_root (realpath закрывает симлинки
-                // и '..') и только формат источника — чтение .php и прочих
-                // служебных файлов (например /bitrix/.settings.php) запрещено
-                $realDocRoot = realpath(\Bitrix\Main\Application::getDocumentRoot());
+                // только формат источника — чтение .php и прочих служебных
+                // файлов (например /bitrix/.settings.php) запрещено
                 $realPath = realpath($absPath);
                 $realExt = strtolower(pathinfo((string)$realPath, PATHINFO_EXTENSION));
-                if ($realDocRoot === false || $realPath === false
-                    || strpos($realPath, $realDocRoot.DIRECTORY_SEPARATOR) !== 0
+                if ($realPath === false
                     || !in_array($realExt, ['csv', 'xlsx', 'xls', 'xml', 'yml', 'json', 'gz'], true)) {
                     $this->addError(new \Bitrix\Main\Error(
                         Loc::getMessage('AWZ_ALLXLS_API_PROFILES_FILE_INVALID'),
@@ -534,12 +571,23 @@ class Profiles extends \Bitrix\Main\Engine\Controller {
                     ));
                     return null;
                 }
+                // путь хранится относительным от document root
+                $realDocRoot = realpath($docRoot);
+                if ($realDocRoot !== false
+                    && strpos(str_replace('\\', '/', $realPath), str_replace('\\', '/', $realDocRoot).'/') === 0) {
+                    $filePath = '/'.ltrim(str_replace('\\', '/', substr($realPath, strlen($realDocRoot))), '/');
+                }
             }
 
             $settings = $profile['SETTINGS'] ?? null;
             // формат выгрузки (json/csv/xlsx) хранится отдельно (EXPORT_FILE_EXT)
             if ($isExport) {
                 $settings['EXPORT_FILE_EXT'] = strtolower(pathinfo($filePath, PATHINFO_EXTENSION));
+            }
+            // для экспорта путь сохраняется нормализованным
+            // (относительный от document root, даже если введен абсолютный)
+            if ($isExport && $normalizedPath !== '') {
+                $filePath = $normalizedPath;
             }
             $settings['FILE_PATH'] = $filePath;
             $settings['PROXY'] = $proxy;
@@ -572,7 +620,13 @@ class Profiles extends \Bitrix\Main\Engine\Controller {
             }
             // максимальное количество колонок (параметров) из файла импорта
             // (0 — без ограничения)
-            $settings['MAX_PARAMS'] = max(0, (int)$max_params);
+            $max_params = (int)$max_params;
+            if ($max_params <= 0) $max_params = 10;
+            $settings['MAX_PARAMS'] = $max_params;
+            // имя служебного атрибута-названия XML (его значение формирует
+            // именованные ключи тег_<имя>: <param name="длина"> -> param_dlina)
+            $nameAttr = trim((string)$name_attr);
+            $settings['NAME_ATTR'] = $nameAttr !== '' ? $nameAttr : 'name';
 
             // JSON-фильтр выборки элементов для экспорта (необязательно):
             // хранится как есть (валидность проверяется при сохранении),
@@ -753,7 +807,7 @@ class Profiles extends \Bitrix\Main\Engine\Controller {
                 return [
                     'id' => $id,
                     'file_path' => $filePath,
-                    'sheets' => $this->limitSheetColumns($sheets, $settings),
+                    'sheets' => $sheets,
                 ];
             }
 
@@ -771,13 +825,19 @@ class Profiles extends \Bitrix\Main\Engine\Controller {
                 return [
                     'id' => $id,
                     'file_path' => $filePath,
-                    'sheets' => $this->limitSheetColumns($sheets, $settings),
+                    'sheets' => $sheets,
                 ];
             }
 
             if (in_array($ext, ['xml', 'yml'], true)) {
                 // XML/YML: листы задаются путями до повторяющихся элементов (XML_PATHS)
-                $sheets = ProfilesHelper::buildXmlSheets($absPath, $settings['XML_PATHS'] ?? '', $savedSheets);
+                $sheets = ProfilesHelper::buildXmlSheets(
+                    $absPath,
+                    $settings['XML_PATHS'] ?? '',
+                    $savedSheets,
+                    (int)($settings['MAX_PARAMS'] ?? 0),
+                    (string)($settings['NAME_ATTR'] ?? 'name')
+                );
                 if (!$sheets) {
                     $this->addError(new \Bitrix\Main\Error(
                         Loc::getMessage('AWZ_ALLXLS_API_PROFILES_XML_PATHS_EMPTY') ?: 'Не заданы пути до элементов',
@@ -792,12 +852,15 @@ class Profiles extends \Bitrix\Main\Engine\Controller {
                 // CAT_TREE.SIG): шаг 3 вызывал buildXmlSheets и
                 // buildCategoryTree — два полных прохода по одному файлу
                 $catPath = 'categories->category';
+                $oldCatTree = is_array($settings['CAT_TREE'] ?? null) ? $settings['CAT_TREE'] : [];
                 $tree = ProfilesHelper::buildCategoryTreeCached($absPath, $catPath, $settings);
                 if (!empty($tree['map'])) {
                     $settings['CAT_TREE'] = [
                         'PATH' => $catPath,
                         'MAP' => $tree['map'],
                         'BUILT' => date('Y-m-d H:i:s'),
+                        // привязки категорий к разделам инфоблока сохраняются
+                        'BIND' => is_array($oldCatTree['BIND'] ?? null) ? $oldCatTree['BIND'] : [],
                     ];
                     try {
                         ProfilesTable::update($id, ['SETTINGS' => $settings]);
@@ -808,7 +871,7 @@ class Profiles extends \Bitrix\Main\Engine\Controller {
                 return [
                     'id' => $id,
                     'file_path' => $filePath,
-                    'sheets' => $this->limitSheetColumns($sheets, $settings),
+                    'sheets' => $sheets,
                     // дерево категорий для отображения на шаге 3
                     'cat_tree' => is_array($settings['CAT_TREE'] ?? null) ? $settings['CAT_TREE'] : null,
                 ];
@@ -872,40 +935,12 @@ class Profiles extends \Bitrix\Main\Engine\Controller {
             return [
                 'id' => $id,
                 'file_path' => $filePath,
-                'sheets' => $this->limitSheetColumns($sheets, $settings),
+                'sheets' => $sheets,
             ];
         } catch (\Throwable $e) {
             $this->addError(new \Bitrix\Main\Error($e->getMessage(), 'EXCEPTION'));
             return null;
         }
-    }
-
-    /**
-     * Ограничение количества колонок (параметров) из файла импорта
-     * (MAX_PARAMS, шаг 2; 0 — без ограничения). Колонки сверх лимита
-     * не показываются на шаге 3 и не сохраняются в настройках —
-     * при большом количестве параметров файла настройки в браузере
-     * становятся слишком тяжелыми. Колонки несут собственные KEY/INDEX,
-     * поэтому импорт оставшихся колонок файла не ломается.
-     *
-     * @param array $sheets построенные листы
-     * @param array $settings настройки профиля
-     * @return array
-     */
-    protected function limitSheetColumns(array $sheets, array $settings): array
-    {
-        $maxParams = (int)($settings['MAX_PARAMS'] ?? 0);
-        if ($maxParams <= 0) {
-            return $sheets;
-        }
-        foreach ($sheets as &$sheet) {
-            if (!is_array($sheet) || !is_array($sheet['COLUMNS'] ?? null)) continue;
-            if (count($sheet['COLUMNS']) > $maxParams) {
-                $sheet['COLUMNS'] = array_slice($sheet['COLUMNS'], 0, $maxParams);
-            }
-        }
-        unset($sheet);
-        return $sheets;
     }
 
     /**
@@ -916,7 +951,7 @@ class Profiles extends \Bitrix\Main\Engine\Controller {
      * @param array $customFields кастомные поля (NAME + CODE), сопоставление по коду
      * @return array|null
      */
-    public function saveSettingsAction(int $id = 0, array $sheets = [], array $customFields = [])
+    public function saveSettingsAction(int $id = 0, array $sheets = [], array $customFields = [], string $auto_props = '', array $cat_bind = [])
     {
         $id = (int)$id;
         if ($this->cronLockedGuard($id)) return null;
@@ -973,6 +1008,9 @@ class Profiles extends \Bitrix\Main\Engine\Controller {
                         'ALIAS' => trim((string)($col['ALIAS'] ?? '')),
                         'LETTER' => trim((string)($col['LETTER'] ?? '')),
                         'HEADER' => trim((string)($col['HEADER'] ?? '')),
+                        // признак пользовательской динамической колонки (шаг 3) —
+                        // ее ключ формируется ридером всегда, вне лимита MAX_PARAMS
+                        'CUSTOM' => (($col['CUSTOM'] ?? 'N') === 'Y') ? 'Y' : 'N',
                         'MAPS' => $maps,
                         'MAP_SETTINGS' => $mapSettings,
                     ];
@@ -991,6 +1029,23 @@ class Profiles extends \Bitrix\Main\Engine\Controller {
             }
 
             $settings['SHEETS'] = $normalized;
+
+            // автосоздание свойств из JSON-агрегата (param_json) при импорте
+            $settings['AUTO_PROPS'] = (trim((string)$auto_props) === 'Y') ? 'Y' : 'N';
+
+            // привязки категорий файла к разделам инфоблока (шаг 3, дерево
+            // категорий): ключ — id категории из файла, значение — ID раздела
+            $catBind = [];
+            foreach ($cat_bind as $bindCatId => $bindSectionId) {
+                $bindCatId = trim((string)$bindCatId);
+                $bindSectionId = (int)$bindSectionId;
+                if ($bindCatId === '' || $bindSectionId <= 0) continue;
+                $catBind[$bindCatId] = $bindSectionId;
+            }
+            if (!is_array($settings['CAT_TREE'] ?? null)) {
+                $settings['CAT_TREE'] = [];
+            }
+            $settings['CAT_TREE']['BIND'] = $catBind;
 
             // кастомные поля: название + символьный код; при появлении нового
             // параметра код = транслитерации названия
@@ -1018,6 +1073,67 @@ class Profiles extends \Bitrix\Main\Engine\Controller {
         }
     }
 
+    /**
+     * Дерево разделов инфоблока-приемника (этап 3, привязка категорий файла).
+     * Список в порядке дерева (LEFT_MARGIN) с DEPTH_LEVEL — на клиенте
+     * строится вложенность по отступу.
+     *
+     * @param int $id ID профиля
+     * @return array|null
+     */
+    public function sectreeAction(int $id = 0)
+    {
+        $id = (int)$id;
+        if ($id <= 0) {
+            $this->addError(new \Bitrix\Main\Error(
+                Loc::getMessage('AWZ_ALLXLS_API_PROFILES_NOT_FOUND'),
+                'NOT_FOUND'
+            ));
+            return null;
+        }
+
+        try {
+            $profile = ProfilesTable::getById($id)->fetch();
+            if (!$profile) {
+                $this->addError(new \Bitrix\Main\Error(
+                    Loc::getMessage('AWZ_ALLXLS_API_PROFILES_NOT_FOUND'),
+                    'NOT_FOUND'
+                ));
+                return null;
+            }
+            $settings = is_array($profile['SETTINGS'] ?? null) ? $profile['SETTINGS'] : [];
+            if ((string)($settings['DEST_TYPE'] ?? '') !== 'iblock') {
+                $this->addError(new \Bitrix\Main\Error('Профиль не импортирует в инфоблок', 'WRONG_DEST_TYPE'));
+                return null;
+            }
+            $iblockId = (int)($settings['IBLOCK_ID'] ?? 0);
+            if ($iblockId <= 0 || !\Bitrix\Main\Loader::includeModule('iblock')) {
+                $this->addError(new \Bitrix\Main\Error('Инфоблок не найден', 'IBLOCK_NOT_FOUND'));
+                return null;
+            }
+            $sections = [];
+            $rs = \Bitrix\Iblock\SectionTable::getList([
+                'select' => ['ID', 'NAME', 'IBLOCK_SECTION_ID', 'DEPTH_LEVEL'],
+                'filter' => ['=IBLOCK_ID' => $iblockId],
+                'order' => ['LEFT_MARGIN' => 'ASC'],
+            ]);
+            while ($row = $rs->fetch()) {
+                $sections[] = [
+                    'ID' => (int)$row['ID'],
+                    'NAME' => (string)$row['NAME'],
+                    'PARENT' => (int)$row['IBLOCK_SECTION_ID'],
+                    'DEPTH' => (int)$row['DEPTH_LEVEL'],
+                ];
+            }
+            return [
+                'iblock_id' => $iblockId,
+                'sections' => $sections,
+            ];
+        } catch (\Throwable $e) {
+            $this->addError(new \Bitrix\Main\Error($e->getMessage(), 'EXCEPTION'));
+            return null;
+        }
+    }
 
     /**
      * Список полей для сопоставления (этап 3).
@@ -1197,13 +1313,15 @@ class Profiles extends \Bitrix\Main\Engine\Controller {
      *
      * @param int $iblockId ID инфоблока
      * @param string $code символьный код
+     * @param string $name название (свойство ищется по коду ИЛИ названию)
      * @return array|null {ID, CODE, NAME, PROPERTY_TYPE} или пустой массив
      */
-    public function propertycheckAction(int $iblockId = 0, string $code = '')
+    public function propertycheckAction(int $iblockId = 0, string $code = '', string $name = '')
     {
         $iblockId = (int)$iblockId;
         $code = trim((string)$code);
-        if ($iblockId <= 0 || $code === '') {
+        $name = trim((string)$name);
+        if ($iblockId <= 0 || ($code === '' && $name === '')) {
             return ['property' => null];
         }
         if (!Loader::includeModule('iblock')) {
@@ -1217,8 +1335,11 @@ class Profiles extends \Bitrix\Main\Engine\Controller {
             $prop = null;
             foreach ($props as $p) {
                 // регистронезависимое сравнение: диалог мог сохранить код
-                // в другом регистре
-                if (mb_strtolower(trim((string)$p['CODE'])) === mb_strtolower($code)) {
+                // в другом регистре; свойство также ищется по названию —
+                // существующее свойство могло быть создано с другим кодом
+                $codeMatch = $code !== '' && mb_strtolower(trim((string)$p['CODE'])) === mb_strtolower($code);
+                $nameMatch = $name !== '' && mb_strtolower(trim((string)$p['NAME'])) === mb_strtolower($name);
+                if ($codeMatch || $nameMatch) {
                     $prop = $p;
                     break;
                 }
@@ -2020,7 +2141,7 @@ class Profiles extends \Bitrix\Main\Engine\Controller {
         return $normalized;
     }
 
-    protected static function normalizePropertyCode(string $name, string $code): string
+    public static function normalizePropertyCode(string $name, string $code): string
     {
         $code = trim((string)$code);
         if ($code === '') {

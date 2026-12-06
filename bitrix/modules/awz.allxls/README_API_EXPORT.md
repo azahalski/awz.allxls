@@ -256,6 +256,10 @@ tmp не удаляется, файл копируется по финально
 
 ## 8. Замечания для агентов
 
+- Все экшены `Pexport` доступны и через веб-хук `awz.bxorm` под кодом `awzaiexport`:
+  `awzaiexport.{settings,savesettings,colsettings,saveparams,export,finish}`
+  (генерируются `GenHook`, `lib/helper/genhook.php`; точка входа и передача параметров —
+  раздел 12 `README_API_PROFILES.md`, типовой цикл — раздел 11.2 там же).
 - Гварды `CRON_RUNNING`/`PROCESS_NOT_DONE` действуют на все экшены записи: если
   профиль выполняется (cron или фоновая цепочка UI), правки отклоняются. Завершение —
   `pexport.finish` или естественный `done`.

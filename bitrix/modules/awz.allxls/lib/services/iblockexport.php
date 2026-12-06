@@ -574,6 +574,15 @@ class iblockexport implements ExportBase
         $prevDebugCount = is_object($DB) ? count($DB->arQueryDebug ?? []) : 0;
         if (is_object($DB)) $DB->ShowSqlStat = true;
         $tGetList = microtime(true);
+        // старое ядро при ошибке SQL не всегда кидает исключение — GetList
+        // возвращает пустой результат, порция выглядит как «конец листа»
+        // и экспорт ложно завершается (done) с неполным файлом. Сбрасываем
+        // db_Error перед запросом и проверяем после
+        $prevDbError = '';
+        if (is_object($DB)) {
+            $prevDbError = (string)($DB->db_Error ?? '');
+            $DB->db_Error = '';
+        }
         try {
             $res = \CIBlockElement::GetList(
                 ['ID' => 'ASC'],
@@ -589,6 +598,17 @@ class iblockexport implements ExportBase
             ]);
             throw $e;
         }
+        $dbError = is_object($DB) ? trim((string)($DB->db_Error ?? '')) : '';
+        if ($dbError !== '' || !is_object($res)) {
+            if (is_object($DB)) $DB->db_Error = '';
+            Logger::error('iblockexport.getElements: GetList db error', [
+                'error' => $dbError, 'select' => $select, 'filter' => $filter,
+            ]);
+            throw new \RuntimeException(
+                'Ошибка SQL-выборки элементов: '.($dbError !== '' ? $dbError : 'пустой результат GetList')
+            );
+        }
+        if (is_object($DB)) $DB->db_Error = $prevDbError;
         $this->addTiming('getlist', $tGetList);
         $tRowsLoop = microtime(true);
         while ($fields = $res->GetNext(false, false)) {
@@ -1058,9 +1078,14 @@ class iblockexport implements ExportBase
                 }
             }
         }
-        usort($files, fn(array $a, array $b) => strcmp(
-            $a['period'].$a['slot'], $b['period'].$b['slot']
-        ));
+        // порядок периодов: час → день → неделя → месяц, внутри периода — по дате (новые сверху)
+        $priority = ['hourly' => 0, 'daily' => 1, 'weekly' => 2, 'monthly' => 3];
+        usort($files, function (array $a, array $b) use ($priority) {
+            $pa = $priority[$a['period']] ?? 99;
+            $pb = $priority[$b['period']] ?? 99;
+            if ($pa !== $pb) return $pa <=> $pb;
+            return $b['mtime'] <=> $a['mtime'];
+        });
         return $files;
     }
 

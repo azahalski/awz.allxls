@@ -17,8 +17,8 @@ use Awz\Allxls\Handlers;
 use PhpOffice\PhpSpreadsheet\Reader\IReadFilter;
 
 /**
- * РџСЂР°РІРёР»Р° СЃРѕРїРѕСЃС‚Р°РІР»РµРЅРёСЏ (MapRules): РїСЂРёРјРµРЅРµРЅРёРµ РїСЂР°РІРёР» Рє Р·РЅР°С‡РµРЅРёСЏРј РєРѕР»РѕРЅРѕРє,
- * РїСЂР°РІРёР»Р° РїСЂРѕРїСѓСЃРєР°/СѓРґР°Р»РµРЅРёСЏ СЃС‚СЂРѕРє.
+ * Правила сопоставления (MapRules): применение правил к значениям колонок,
+ * правила пропуска/удаления строк.
  */
 class PimportRules extends PimportHashes {
 
@@ -261,7 +261,6 @@ class PimportRules extends PimportHashes {
         $memStart, $memPeakStart, $bytesRead, $percent, $fileSize, $readPos,
         $memEnd, $memPeakEnd
     );
-    $resp['columns'] = $this->topColumns($colStats);
     // маркер пропущенной строки: в режиме «по одному элементу» (STEP_BY_STEP)
     // importAction продолжает обработку до следующего реального элемента,
     // а не останавливается на пропуске

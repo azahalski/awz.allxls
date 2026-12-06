@@ -49,6 +49,7 @@ class GenHook {
             'PARAMS'  => [
                 'methods' => [
                     'save'=>'Y',
+                    'copy'=>'Y',
                     'savefile'=>'Y',
                     'settings'=>'Y',
                     'savesettings'=>'Y',
@@ -71,6 +72,22 @@ class GenHook {
                 'methods' => [
                     'upload'=>'Y',
                     'iblocks'=>'Y'
+                ],
+            ],
+        ],
+        [
+            'NAME'    => 'from awz.allxls: Экспорт',
+            'CODE'    => 'awzaiexport',
+            'ENTITY'  => '\\Awz\\Allxls\\Api\\Pexport',
+            'MODULES' => ['main', 'awz.allxls', 'awz.bxorm', 'iblock'],
+            'PARAMS'  => [
+                'methods' => [
+                    'settings'=>'Y',
+                    'savesettings'=>'Y',
+                    'colsettings'=>'Y',
+                    'saveparams'=>'Y',
+                    'export'=>'Y',
+                    'finish'=>'Y'
                 ],
             ],
         ],
@@ -156,7 +173,14 @@ class GenHook {
         $methodIds = [];
         foreach(self::METHODS as $method){
             $code = (string)($method['CODE'] ?? '');
-            if($code === '' || isset($existingMethods[$code])) continue;
+            if($code === '') continue;
+            if(isset($existingMethods[$code])){
+                // обновляем PARAMS существующего сгенерированного метода (новые действия)
+                \Awz\BxOrm\MethodsTable::update($existingMethods[$code], [
+                    'PARAMS' => (array)($method['PARAMS'] ?? []),
+                ]);
+                continue;
+            }
             $add = \Awz\BxOrm\MethodsTable::add([
                 'NAME'    => (string)$method['NAME'],
                 'CODE'    => $code,

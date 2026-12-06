@@ -51,6 +51,7 @@ if ($request->getRequestMethod()==='POST' && AccessController::isEditSettings()
 {
     Option::set($module_id, "ENABLE_JOURNAL_LOG", $request->get("ENABLE_JOURNAL_LOG")=='Y' ? 'Y' : 'N', "");
     Option::set($module_id, "JOURNAL_DAYS", (int)$request->get("JOURNAL_DAYS") > 0 ? (int)$request->get("JOURNAL_DAYS") : '0', "");
+    Option::set($module_id, "RUN_LOG_KEEP_DAYS", (int)$request->get("RUN_LOG_KEEP_DAYS") > 0 ? (int)$request->get("RUN_LOG_KEEP_DAYS") : '0', "");
     Option::set($module_id, "JOURNAL_FILES_DIR", trim((string)$request->get("JOURNAL_FILES_DIR"), "/ \t\n\r"), "");
 }
 
@@ -118,6 +119,20 @@ $tabControl->Begin();
                 <div class="ui-alert ui-alert-warning" style="margin-top:5px;">
                     <span class="ui-alert-message">
                         <?=Loc::getMessage('AWZ_ALLXLS_OPT_JOURNAL_FILES_DIR_WARN')?>
+                    </span>
+                </div>
+            </td>
+        </tr>
+
+        <tr>
+            <td style="width:200px;"><?=Loc::getMessage('AWZ_ALLXLS_OPT_RUN_LOG_DAYS_TITLE')?></td>
+            <td>
+                <?$val = (int)Option::get($module_id, "RUN_LOG_KEEP_DAYS", "0", "");?>
+                <input type="text" size="5" name="RUN_LOG_KEEP_DAYS" value="<?=intval($val)?>" <?if(!AccessController::isEditSettings()) echo "disabled";?>>
+                <div class="adm-info-text"><?=Loc::getMessage('AWZ_ALLXLS_OPT_RUN_LOG_DAYS_DESC')?></div>
+                <div class="ui-alert ui-alert-warning" style="margin-top:5px;">
+                    <span class="ui-alert-message">
+                        <?=Loc::getMessage('AWZ_ALLXLS_OPT_RUN_LOG_DAYS_WARN')?>
                     </span>
                 </div>
             </td>

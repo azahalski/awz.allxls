@@ -34,6 +34,10 @@ if (is_array($settings['XML_PATHS'] ?? null)) {
 }
 $xmlPathsValue = implode(', ', $xmlPaths);
 $fileCacheLifetime = max(0, (int)($settings['FILE_CACHE_LIFETIME'] ?? 7200));
+$maxParamsValue = (int)($settings['MAX_PARAMS'] ?? 0);
+if ($maxParamsValue <= 0) $maxParamsValue = 10;
+$nameAttrValue = trim((string)($settings['NAME_ATTR'] ?? ''));
+if ($nameAttrValue === '') $nameAttrValue = 'name';
 
 // формат источника по расширению пути к файлу
 $fileFormat = '';
@@ -153,12 +157,21 @@ if (\Bitrix\Main\Loader::includeModule('highloadblock')) {
                 </div>
             </div>
             <div class="awz-allxls-row" id="awz_allxls_profile_max_params_row">
-                <div class="awz-allxls-row__label"><?=Loc::getMessage('AWZ_ALLXLS_S_PROFILES_EDIT_MAX_PARAMS') ?: 'Макс. количество колонок из файла'?></div>
+                <div class="awz-allxls-row__label"><?=Loc::getMessage('AWZ_ALLXLS_S_PROFILES_EDIT_MAX_PARAMS') ?: 'Макс. кол-во множественных колонок'?></div>
                 <div class="awz-allxls-row__ctrl">
                     <input class="awz-allxls-input" type="text" name="MAX_PARAMS"
                            id="AWZ_ALLXLS_PROFILE_MAX_PARAMS" inputmode="numeric"
-                           value="<?=htmlspecialcharsbx((string)((int)($settings['MAX_PARAMS'] ?? 0)))?>">
-                    <div class="awz-allxls-row__desc"><?=Loc::getMessage('AWZ_ALLXLS_S_PROFILES_EDIT_MAX_PARAMS_DESC') ?: 'Ограничение количества колонок (параметров) из файла импорта в настройках сопоставления (шаг 3). 0 — без ограничения'?></div>
+                           value="<?=htmlspecialcharsbx((string)$maxParamsValue)?>">
+                    <div class="awz-allxls-row__desc"><?=Loc::getMessage('AWZ_ALLXLS_S_PROFILES_EDIT_MAX_PARAMS_DESC') ?: 'Ограничение количества динамически формируемых колонок именованных элементов (например <param name="..."> или <warehouse name="...">) в строке для XML/YML. Первые N элементов формируют индивидуальные колонки, остальные учитываются только в общих значениях и JSON-агрегате. По умолчанию 10'?></div>
+                </div>
+            </div>
+            <div class="awz-allxls-row" id="awz_allxls_profile_name_attr_row">
+                <div class="awz-allxls-row__label"><?=Loc::getMessage('AWZ_ALLXLS_S_PROFILES_EDIT_NAME_ATTR') ?: 'Имя атрибута с названием (XML)'?></div>
+                <div class="awz-allxls-row__ctrl">
+                    <input class="awz-allxls-input" type="text" name="NAME_ATTR"
+                           id="AWZ_ALLXLS_PROFILE_NAME_ATTR"
+                           value="<?=htmlspecialcharsbx((string)($nameAttrValue ?? 'name'))?>">
+                    <div class="awz-allxls-row__desc"><?=Loc::getMessage('AWZ_ALLXLS_S_PROFILES_EDIT_NAME_ATTR_DESC') ?: 'Атрибут XML-элемента, значение которого формирует именованные ключи (по умолчанию name): <param name="длина">10</param> -> колонка param_dlina. Можно указать другой атрибут (например type или title)'?></div>
                 </div>
             </div>
             <div class="awz-allxls-row" id="awz_allxls_profile_dest_orm_row" style="<?=$destType==='orm'?'':'display:none;'?>">

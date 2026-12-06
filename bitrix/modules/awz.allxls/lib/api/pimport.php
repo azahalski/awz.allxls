@@ -8,6 +8,8 @@ use Bitrix\Main\Engine\ActionFilter;
 use Bitrix\Main\Localization\Loc;
 use Awz\Allxls\Tables\ProfilesTable;
 use Awz\Allxls\Tables\ProfilesHashesTable;
+use Awz\Allxls\Access\AccessController;
+use Awz\Allxls\Access\Custom\ActionDictionary;
 use Awz\Allxls\MapRules;
 use Awz\Allxls\Helper\FastXlsReader;
 use Awz\Allxls\Helper\FastXmlReader;
@@ -17,6 +19,8 @@ use Awz\Allxls\Logger;
 use Awz\Allxls\Handlers;
 use Awz\Allxls\Services\History;
 use Awz\Allxls\Tables\HistoryTable;
+use Awz\Allxls\Tables\RunLogTable;
+use Awz\Allxls\Tables\RunHitTable;
 use PhpOffice\PhpSpreadsheet\Reader\IReadFilter;
 
 require_once($_SERVER['DOCUMENT_ROOT'].'/bitrix/modules/main/classes/general/csv_data.php');
@@ -89,6 +93,10 @@ class Pimport extends Chain\Rules {
     protected string $catTreePath = '';
     /** @var string путь(и) категорий текущей строки для item.categoryPath */
     protected string $rowCategoryPath = '';
+    /** @var array ID разделов инфоблока, привязанные к категориям текущей строки (CAT_TREE.BIND) */
+    protected array $rowCategoryBind = [];
+    /** @var array привязки категорий файла к разделам инфоблока (SETTINGS.CAT_TREE.BIND: categoryId => sectionId) */
+    protected array $catBind = [];
     /** @var array кеш путей категорий (id => путь '|' за хит) */
     protected array $catPathCache = [];
     /** @var bool внешний источник уже актуализирован в рамках хита (TTL-кеш) */
@@ -118,6 +126,12 @@ class Pimport extends Chain\Rules {
     /** @var int ID профиля, для которого закеширован profileHitCache */
     protected int $profileHitCacheId = 0;
 
+    /** @var array кеш автосвойств (iblockId:код => финальный код) в рамках хита */
+    protected array $autoPropsCache = [];
+
+    /** @var array|null коды свойств, явно замапленных пользователем (PROPERTY_* из MAPS всех листов); ленивый расчет */
+    protected ?array $autoPropsMapped = null;
+
 
     /** @var bool ошибка загрузки хешей в память — дедуп работает запросами в БД */
     protected bool $hashMemFailed = false;
@@ -128,6 +142,21 @@ class Pimport extends Chain\Rules {
 
     /** @var int маркер текущего прогона (unix ts старта, = PROCESS.RUN_STARTED и RUN_ID журнала) */
     protected int $currentRunId = 0;
+
+    /** @var int запись журнала запусков активного ручного прогона (история запусков) */
+    protected int $manualRunLogId = 0;
+
+    /** @var int запись журнала запусков cron-прогона (передается Runner'ом) */
+    protected int $runLogId = 0;
+
+    /**
+     * История запусков: привязка хитов к записи прогона (Runner).
+     * @param int $id
+     */
+    public function setRunLogId(int $id): void
+    {
+        $this->runLogId = $id;
+    }
 
     /** @var bool фаза финализации: пошаговая обработка опций «после завершения
      * импорта» (очистка устаревших элементов, свойство по завершении) —
@@ -264,6 +293,20 @@ class Pimport extends Chain\Rules {
             $this->resetState($id);
         }
 
+        // история запусков: ручной запуск (не cron) — старт прогона;
+        // продолжение прерванного прогона — активная запись уже есть
+        if (!$this->isCronRun && $id > 0) {
+            if ($reset) {
+                $this->manualRunLogId = RunLogTable::logStart($id, 'import', 'manual', RunLogTable::STATUS_RUN);
+            } else {
+                $this->manualRunLogId = RunLogTable::latestActive($id);
+            }
+        }
+        $runLogId = ($this->manualRunLogId > 0) ? $this->manualRunLogId : $this->runLogId;
+
+        // история хитов: запись на каждый вызов импорта (шаг прогона)
+        $hitLog = RunHitTable::logHitStart($runLogId, $id, 'import');
+
         // если max_execution_time хостинга жесткий (set_time_limit не работает),
         // хит не должен превышать его — иначе процесс убивается до сохранения
         // состояния; cap применяется ДО set_time_limit
@@ -337,6 +380,9 @@ class Pimport extends Chain\Rules {
         }
         $this->currentRunId = $runStarted;
         \Awz\Allxls\Services\History::setRunId((string)$runStarted);
+        // контекст профиля для журнала из сервисов-приемников
+        // (создание разделов/свойств не знает ID профиля)
+        \Awz\Allxls\Services\History::setProfileId($id);
         }
 
         // фаза финализации: профиль уже завершен (DONE), но опции «после
@@ -520,7 +566,47 @@ class Pimport extends Chain\Rules {
             }
         }
 
+        // история запусков: прогресс/завершение ручного прогона
+        if ($this->manualRunLogId > 0) {
+            RunLogTable::logProgress(
+                $this->manualRunLogId,
+                (float)($last['percent'] ?? 0),
+                (int)($last['processed'] ?? 0),
+                (int)($last['total'] ?? 0),
+                (isset($last['errors']) && is_array($last['errors'])) ? count($last['errors']) : 0,
+                !empty($last['done'])
+            );
+        }
+
+        // история хитов: итог текущего шага
+        RunHitTable::logHitEnd(
+            $hitLog['id'],
+            (float)($last['percent'] ?? 0),
+            max(0, (int)($last['processed'] ?? 0) - (int)$startProcessed),
+            (isset($last['errors']) && is_array($last['errors'])) ? count($last['errors']) : 0,
+            !empty($last['done'])
+        );
+
         return $last;
+    }
+
+    /**
+     * История запусков: остановка ручного импорта из интерфейса
+     * (кнопка «Остановить») — активный прогон помечается статусом pause.
+     *
+     * @param int $id
+     * @return bool
+     */
+    public function runPauseAction(int $id = 0): bool
+    {
+        Loader::includeModule('awz.allxls');
+        if (!AccessController::can(0, ActionDictionary::ACTION_IMPORT_EDIT)) {
+            return false;
+        }
+        if ($id <= 0) {
+            return false;
+        }
+        return RunLogTable::pauseLatest($id);
     }
 
     /**
@@ -1067,10 +1153,11 @@ class Pimport extends Chain\Rules {
                 }
 
                 // 3. Создаем копию, всегда передавая ОРИГИНАЛЬНЫЙ путь ($srcPath)
-                $newTmp = $this->ensureSourceCopy($id, $srcPath);
+                $newTmp = $this->ensureSourceCopy($id, $srcPath, $copyReason);
                 if ($newTmp === '') {
                     $this->addError(new \Bitrix\Main\Error(
-                        Loc::getMessage('AWZ_ALLXLS_API_PIMPORT_FILE_OPEN_ERROR') ?: 'Не удалось создать рабочую копию файла',
+                        (Loc::getMessage('AWZ_ALLXLS_API_PIMPORT_FILE_OPEN_ERROR') ?: 'Не удалось создать рабочую копию файла')
+                        .($copyReason !== '' ? ': '.$copyReason : ''),
                         'FILE_OPEN_ERROR'
                     ));
                     return null;
@@ -1155,6 +1242,7 @@ class Pimport extends Chain\Rules {
                 $catTree = is_array($settings['CAT_TREE'] ?? null) ? $settings['CAT_TREE'] : [];
                 $this->catTree = is_array($catTree['MAP'] ?? null) ? $catTree['MAP'] : [];
                 $this->catTreePath = (string)($catTree['PATH'] ?? '');
+                $this->catBind = is_array($catTree['BIND'] ?? null) ? $catTree['BIND'] : [];
             }
 
             if ($sheetName === '' || !isset($activeSheets[$sheetName])) {
@@ -1483,6 +1571,14 @@ class Pimport extends Chain\Rules {
                         $xmlFast = $isJson
                             ? $this->getFastJsonReader($absPath, $xmlPaths)
                             : $this->getFastXmlReader($absPath, $xmlPaths);
+                        if (!$isJson && method_exists($xmlFast, 'setMaxRepeats')) {
+                            // лимит динамических ключей именованных элементов (MAX_PARAMS, шаг 2)
+                            $xmlFast->setMaxRepeats((int)($settings['MAX_PARAMS'] ?? 0));
+                        }
+                        if (!$isJson && method_exists($xmlFast, 'setNameAttr')) {
+                            // имя служебного атрибута-названия (NAME_ATTR, шаг 2)
+                            $xmlFast->setNameAttr((string)($settings['NAME_ATTR'] ?? 'name'));
+                        }
                         $sheetIndex = $this->getSheetIndexByCode($sheetName);
                         if ($sheetIndex < 0 || $sheetIndex >= count($xmlFast->getSheets())) {
                             $fast = null;
@@ -1529,6 +1625,11 @@ class Pimport extends Chain\Rules {
                                 // один раз при открытии листа, не на каждую строку
                                 if ($fast instanceof FastXmlReader || $fast instanceof FastJsonReader) {
                                     $fast->setKeys($this->sheetXmlKeys($activeSheets[$sheetName]));
+                                }
+                                if ($fast instanceof FastXmlReader) {
+                                    // пользовательские динамические колонки (CUSTOM=Y) —
+                                    // их ключи формируются всегда, вне лимита MAX_PARAMS
+                                    $fast->setForcedKeys($this->customColumnKeys($activeSheets[$sheetName]));
                                 }
                                 $this->fastSheetKey = $sheetName;
                                 $this->tracePhase($id, 'reader_open', [
@@ -1685,11 +1786,17 @@ class Pimport extends Chain\Rules {
                     // по сырому значению (id) — смена названий разделов не
                     // перезапускает импорт строк
                     $this->rowCategoryPath = '';
+                    $this->rowCategoryBind = [];
                     if ($isXmlFile && $this->catTree) {
+                        $rawCatValue = trim((string)($data[$this->colIndexByHeader($activeSheets[$sheetName], 'categoryid')] ?? ''));
                         $this->rowCategoryPath = $this->buildCategoryPathValue(
-                            (string)($data[$this->colIndexByHeader($activeSheets[$sheetName], 'categoryid')] ?? ''),
+                            $rawCatValue,
                             $sheetName
                         );
+                        // привязки категорий файла к разделам инфоблока (CAT_TREE.BIND)
+                        if ($rawCatValue !== '') {
+                            $this->rowCategoryBind = $this->buildCategoryBind($rawCatValue, $sheetName);
+                        }
                         $data = $this->applyCategoryPath($data, $sheetName, $activeSheets[$sheetName]);
                         $cpIndex = $this->colIndexByHeader($activeSheets[$sheetName], 'categorypath');
                         if ($cpIndex >= 0 && array_key_exists($cpIndex, $data)) {
@@ -1718,6 +1825,11 @@ class Pimport extends Chain\Rules {
                     // путь(и) категорий по id из categoryId — отдельным ключом item
                     if ($this->rowCategoryPath !== '') {
                         $item['categoryPath'] = $this->rowCategoryPath;
+                    }
+                    // привязанные разделы инфоблока (CATEGORY_BIND) — сервис
+                    // применяет их к элементу напрямую, без резолва по названию
+                    if ($this->rowCategoryBind) {
+                        $item['CATEGORY_BIND'] = $this->rowCategoryBind;
                     }
                     if ($this->stepByStep) {
                         $this->rowDebug['rules'] = MapRules::$lastApplied;
@@ -1819,7 +1931,6 @@ class Pimport extends Chain\Rules {
                 $this->processStats['Прогресс файла, %'] = 100;
                 $this->saveState($id, $settings, '', 0, 0, $processed, $this->processStats, $this->processErrors, true, $colStats, $sheetTotals);
                 $resp = $this->buildResponse($processed, true, null, $this->processErrors, $this->processStats, $memStart, $memPeakStart, $bytesRead, 100.0, $fileSize, $fileSize, $memEnd, $memPeakEnd);
-                $resp['columns'] = $this->topColumns($colStats);
                 return $resp;
             }
 
@@ -1837,7 +1948,6 @@ class Pimport extends Chain\Rules {
             );
 
             $resp = $this->buildResponse($processed, false, $item, $this->processErrors, $this->processStats, $memStart, $memPeakStart, $bytesRead, $percent, $fileSize, 0, $memEnd, $memPeakEnd);
-            $resp['columns'] = $this->topColumns($colStats);
             // техническая информация обработанной строки (только режим «по одному элементу»)
             if ($this->stepByStep) {
                 $this->rowDebug['sheet'] = $sheetName;
@@ -1884,6 +1994,11 @@ class Pimport extends Chain\Rules {
         $stats['Память: пик за запрос, Мб'] = round(($memPeakEnd - $memPeakStart) / 1048576, 2);
         $stats['Память: пик всего, Мб'] = round($memPeakEnd / 1048576, 2);
         $stats['Прочитано байт за запрос'] = $bytesRead;
+
+        // страховка от байт не-UTF-8 в данных из файла (старые записи ошибок
+        // в состоянии, значения элемента) — Json::encode ответа на них падает
+        $item = ProfilesHelper::sanitizeUtf8Deep($item);
+        $errors = ProfilesHelper::sanitizeUtf8Deep($errors);
 
         return [
             'processed' => $processed,
@@ -1941,34 +2056,54 @@ class Pimport extends Chain\Rules {
      * @param string $srcPath путь к исходному файлу
      * @return string путь к копии или '' при ошибке
      */
-    protected function ensureSourceCopy(int $id, string $srcPath): string
+    protected function ensureSourceCopy(int $id, string $srcPath, ?string &$reason = null): string
     {
+        $reason = $reason ?? '';
         try {
-            // 1. Принудительно приводим путь к абсолютному, если передан относительный
             $docRoot = \Bitrix\Main\Application::getDocumentRoot();
-            if (strpos($srcPath, $docRoot) !== 0) {
-                $srcPath = $docRoot . '/' . ltrim($srcPath, '/');
-            }
 
-            // 2. Проверяем существование исходного файла
-            $srcFile = new \Bitrix\Main\IO\File($srcPath);
-            if (!$srcFile->isExists()) {
+            // 1. Путь источника всегда нормализуем и проверяем ОТНОСИТЕЛЬНО
+            // document_root — абсолютные пути в логике не используются.
+            // (На мультисайте /upload — симлинк на общий каталог, поэтому
+            // прежняя сверка realpath с document_root отсекала валидные
+            // файлы источников.)
+            $relPath = str_replace('\\', '/', (string)$srcPath);
+            if ($relPath === '') {
+                $reason = 'empty source path';
+                return '';
+            }
+            if (strpos($relPath, $docRoot) === 0) {
+                $relPath = substr($relPath, strlen($docRoot));
+            } else {
+                $pos = strpos($relPath, '/upload/');
+                if ($pos !== false) {
+                    $relPath = substr($relPath, $pos);
+                }
+            }
+            $relPath = '/'.ltrim($relPath, '/');
+
+            // 2. Валидация относительного пути: только внутри /upload/,
+            // без выхода наверх (..), расширение — только формат источника
+            // (защита от копирования /bitrix/.../*.php в web-доступный каталог)
+            if (strpos($relPath, '/upload/') !== 0 || strpos($relPath, '..') !== false) {
+                $reason = 'source path denied (ожидается относительный путь внутри /upload/): '.$relPath;
+                Logger::warning('ensureSourceCopy: source path denied', [
+                    'profile_id' => $id, 'src' => $relPath,
+                ]);
+                return '';
+            }
+            $srcExt = strtolower(pathinfo($relPath, PATHINFO_EXTENSION));
+            if (!in_array($srcExt, ['csv', 'xlsx', 'xls', 'xml', 'yml', 'json', 'gz'], true)) {
+                $reason = 'source extension denied: '.$relPath;
+                Logger::warning('ensureSourceCopy: source extension denied', [
+                    'profile_id' => $id, 'src' => $relPath,
+                ]);
                 return '';
             }
 
-            // 2b. источник — только файл внутри document_root и только
-            // формат источника (защита от копирования /bitrix/.../*.php
-            // в web-доступный каталог у профилей, сохраненных до проверки
-            // пути в saveFileAction)
-            $realSrc = realpath($srcFile->getPhysicalPath());
-            $realDocRoot = realpath($docRoot);
-            $srcRealExt = strtolower(pathinfo((string)$realSrc, PATHINFO_EXTENSION));
-            if ($realSrc === false || $realDocRoot === false
-                || strpos($realSrc, $realDocRoot.DIRECTORY_SEPARATOR) !== 0
-                || !in_array($srcRealExt, ['csv', 'xlsx', 'xls', 'xml', 'yml', 'json', 'gz'], true)) {
-                Logger::warning('ensureSourceCopy: source path denied', [
-                    'profile_id' => $id, 'src' => $srcPath,
-                ]);
+            // 2b. Проверяем существование исходного файла
+            if (!is_file($docRoot.$relPath)) {
+                $reason = 'source file not exists: '.$relPath;
                 return '';
             }
 
@@ -1979,21 +2114,19 @@ class Pimport extends Chain\Rules {
             // 4. Генерируем уникальное имя целевого файла
             // расширение — только из allowlist: рабочая копия никогда не
             // сохраняется как .php/.phtml/.phar (web-доступный каталог)
-            $allowedExt = ['csv', 'xlsx', 'xls', 'xml', 'yml', 'json', 'gz'];
-            $ext = strtolower(pathinfo($srcPath, PATHINFO_EXTENSION));
-            if (!in_array($ext, $allowedExt, true)) {
-                $ext = 'tmp'; // никогда не сохраняем .php/.phtml в web-доступный каталог
-            }
-            $randomHash = substr(md5($srcPath . microtime(true) . mt_rand()), 0, 8);
-            $tmpFilePath = $tmpDirPath . 'awz_allxls_' . $id . '_' . $randomHash . '.' . $ext;
+            $randomHash = substr(md5($relPath . microtime(true) . mt_rand()), 0, 8);
+            $tmpFilePath = $tmpDirPath . 'awz_allxls_' . $id . '_' . $randomHash . '.' . $srcExt;
 
             // 5. Безопасное потоковое копирование без загрузки всего файла в RAM
-            $srcStream = @fopen($srcFile->getPhysicalPath(), 'rb');
+            $srcStream = @fopen($docRoot.$relPath, 'rb');
             $dstStream = @fopen($tmpFilePath, 'wb');
 
             if (!$srcStream || !$dstStream) {
                 if ($srcStream) fclose($srcStream);
                 if ($dstStream) fclose($dstStream);
+                $reason = 'fopen failed: src='.$relPath
+                    .' (chmod='.substr(sprintf('%o', fileperms($tmpDirPath)), -4)
+                    .' free_mb='.round(@disk_free_space($tmpDirPath) / 1048576).')';
                 return '';
             }
 
@@ -2004,12 +2137,14 @@ class Pimport extends Chain\Rules {
             fclose($dstStream);
 
             if ($copyResult === false) {
+                $reason = 'stream_copy_to_stream failed: '.$tmpFilePath;
                 return '';
             }
 
             // 6. Финальная проверка, что копия создана успешно
             $tmpFile = new \Bitrix\Main\IO\File($tmpFilePath);
             if (!$tmpFile->isExists()) {
+                $reason = 'copy not exists after write: '.$tmpFilePath;
                 return '';
             }
 
@@ -2109,6 +2244,331 @@ class Pimport extends Chain\Rules {
     }
 
     /**
+     * HEADER пользовательских динамических колонок листа (CUSTOM=Y) —
+     * передаются в FastXmlReader::setForcedKeys: их ключи формируются
+     * всегда, автоматический лимит MAX_PARAMS на них не действует
+     */
+    protected function customColumnKeys(array $sheetConfig): array
+    {
+        $columns = is_array($sheetConfig['COLUMNS'] ?? null) ? $sheetConfig['COLUMNS'] : [];
+        $keys = [];
+        foreach ($columns as $col) {
+            if (!is_array($col) || ($col['CUSTOM'] ?? '') !== 'Y') continue;
+            $header = trim((string)($col['HEADER'] ?? ''));
+            if ($header !== '') $keys[] = $header;
+        }
+        return $keys;
+    }
+
+    /**
+     * Автосвойства из сопоставления AUTOPROPS (шестеренка «Автосоздание
+     * свойств»): значения — JSON-агрегат колонки (param_json:
+     * [{"name":"Цвет","value":"Белый","unit":"мм"},...]), собранные
+     * buildItem после применения правил обработки. Настройки — из
+     * MAP_SETTINGS сопоставления: AUTOPROPS_TYPE (S/N/L), AUTOPROPS_CREATE,
+     * AUTOPROPS_UNIT (добавлять единицу к значению), AUTOPROPS_PREFIX.
+     */
+    protected function applyAutopropsMapping(array &$saveItem, string $entityId): void
+    {
+        $entries = $saveItem['AUTOPROPS'] ?? null;
+        Logger::info('AUTOPROPS: вызов applyAutopropsMapping', [
+            'profile_id' => (int)($this->profileData['ID'] ?? 0),
+            'entity_id' => $entityId,
+            'entries' => is_array($entries) ? count($entries) : 0,
+        ]);
+        if (!$entries) return;
+        unset($saveItem['AUTOPROPS']);
+        $iblockId = (int)$entityId;
+        if ($iblockId <= 0 || !\Bitrix\Main\Loader::includeModule('iblock')) return;
+
+        foreach ((array)$entries as $entry) {
+            $raw = trim((string)($entry['value'] ?? ''));
+            Logger::debug('AUTOPROPS: значение сопоставления', [
+                'profile_id' => (int)($this->profileData['ID'] ?? 0),
+                'raw' => mb_substr($raw, 0, 500),
+            ]);
+            if ($raw === '' || $raw[0] !== '[') {
+                Logger::info('AUTOPROPS: значение не JSON-массив — пропущено', [
+                    'profile_id' => (int)($this->profileData['ID'] ?? 0),
+                    'raw' => mb_substr($raw, 0, 200),
+                ]);
+                continue;
+            }
+            $items = json_decode($raw, true);
+            if (!is_array($items)) {
+                Logger::info('AUTOPROPS: json_decode не вернул массив', [
+                    'profile_id' => (int)($this->profileData['ID'] ?? 0),
+                    'json_error' => json_last_error_msg(),
+                ]);
+                continue;
+            }
+            $cfg = is_array($entry['settings'] ?? null) ? $entry['settings'] : [];
+            Logger::debug('AUTOPROPS: настройки сопоставления', [
+                'profile_id' => (int)($this->profileData['ID'] ?? 0),
+                'settings' => $cfg,
+                'elements' => count($items),
+            ]);
+            $addUnit = (($cfg['AUTOPROPS_UNIT'] ?? 'Y') !== 'N');
+            $nameUnit = (($cfg['AUTOPROPS_NAME_UNIT'] ?? 'N') === 'Y');
+            $create = (($cfg['AUTOPROPS_CREATE'] ?? 'Y') !== 'N');
+            $type = strtoupper(trim((string)($cfg['AUTOPROPS_TYPE'] ?? 'S')));
+            if (!in_array($type, ['S', 'L'], true)) $type = 'S';
+            $prefix = trim((string)($cfg['AUTOPROPS_PREFIX'] ?? ''));
+            foreach ($items as $item2) {
+                if (!is_array($item2)) continue;
+                $name = trim((string)($item2['name'] ?? ''));
+                if ($name === '') continue;
+                $code = \Awz\Allxls\Api\Profiles::normalizePropertyCode($name, '');
+                if ($code === '') continue;
+                if ($prefix !== '') $code = \Awz\Allxls\Api\Profiles::normalizePropertyCode($prefix, $prefix.$code);
+                $value = $item2['value'] ?? null;
+                if (is_array($value)) continue;
+                $value = trim((string)$value);
+                $unit = trim((string)($item2['unit'] ?? ''));
+                if ($value === '' && $unit === '') continue;
+                if ($addUnit && $value !== '' && $unit !== '') $value .= ' '.$unit;
+                // единица измерения в названии свойства: «Длина, мм»;
+                // поиск по коду находит существующее свойство независимо от названия
+                $propName = ($nameUnit && $unit !== '' && mb_strtolower($name) !== mb_strtolower($unit))
+                    ? $name.', '.$unit : $name;
+                $finalCode = $this->ensureAutoProperty($iblockId, $propName, $code, $type, $addUnit, $create);
+                if ($finalCode === '') {
+                    Logger::info('AUTOPROPS: свойство не получено (ensureAutoProperty вернул пусто) — значение не записано', [
+                        'profile_id' => (int)($this->profileData['ID'] ?? 0),
+                        'iblock_id' => $iblockId,
+                        'name' => $name,
+                        'code' => $code,
+                    ]);
+                    continue;
+                }
+                Logger::info('AUTOPROPS: значение записано в загрузку элемента', [
+                    'profile_id' => (int)($this->profileData['ID'] ?? 0),
+                    'iblock_id' => $iblockId,
+                    'property_code' => $finalCode,
+                    'value' => $value,
+                ]);
+                $saveItem['PROPERTY_'.$finalCode] = $value;
+            }
+        }
+    }
+
+    /**
+     * Автосвойства из JSON-агрегата (SETTINGS.AUTO_PROPS=Y, DEST_TYPE=iblock).
+     * Колонки с HEADER *_json (например param_json) содержат JSON-массив
+     * [{"name":"Цвет","value":"Белый","unit":"мм"},...]. Для каждого элемента:
+     * код = normalizePropertyCode(name); пропускаются коды, явно замапленные
+     * пользователем (PROPERTY_* в MAPS любого листа профиля) и уже заданные
+     * в $saveItem (правила и явные сопоставления приоритетны); свойство ищется
+     * по коду (кеш на хит) и при отсутствии создается (тип «Строка»,
+     * CIBlockProperty::Add, суффиксы _2/_3 при коллизии кода);
+     * значение = value (unit через пробел, если задан).
+     */
+    protected function applyAutoProps(array &$saveItem, array $rawRow, array $sheetConfig): void
+    {
+        $settings = is_array($this->profileData['SETTINGS'] ?? null) ? $this->profileData['SETTINGS'] : [];
+        if (($settings['AUTO_PROPS'] ?? '') !== 'Y') {
+            Logger::debug('AUTOPROPS(legacy): флаг AUTO_PROPS не включен', [
+                'profile_id' => (int)($this->profileData['ID'] ?? 0),
+                'auto_props' => (string)($settings['AUTO_PROPS'] ?? ''),
+            ]);
+            return;
+        }
+        if (($settings['DEST_TYPE'] ?? '') !== 'iblock') return;
+        $iblockId = (int)($settings['IBLOCK_ID'] ?? 0);
+        if ($iblockId <= 0 || !\Bitrix\Main\Loader::includeModule('iblock')) return;
+        Logger::info('AUTOPROPS(legacy): обработка колонок *_json', [
+            'profile_id' => (int)($this->profileData['ID'] ?? 0),
+            'iblock_id' => $iblockId,
+        ]);
+
+        // коды свойств, явно замапленных пользователем (не перетираются)
+        if ($this->autoPropsMapped === null) {
+            $mapped = [];
+            foreach ((array)($settings['SHEETS'] ?? []) as $sheet) {
+                foreach ((array)($sheet['COLUMNS'] ?? []) as $col) {
+                    if (!is_array($col)) continue;
+                    foreach ((array)($col['MAPS'] ?? []) as $field) {
+                        $field = strtoupper(trim((string)$field));
+                        if (str_starts_with($field, 'PROPERTY_')) {
+                            $mapped[substr($field, 9)] = true;
+                        }
+                    }
+                }
+            }
+            $this->autoPropsMapped = $mapped;
+        }
+
+        $columns = is_array($sheetConfig['COLUMNS'] ?? null) ? $sheetConfig['COLUMNS'] : [];
+        foreach ($columns as $key => $col) {
+            if (!is_array($col)) continue;
+            $header = (string)($col['HEADER'] ?? '');
+            if ($header === '' || !str_ends_with(mb_strtolower($header), '_json')) continue;
+            $index = (int)filter_var((string)$key, FILTER_SANITIZE_NUMBER_INT);
+            $raw = trim((string)($rawRow[$index] ?? ''));
+            if ($raw === '' || $raw[0] !== '[') continue;
+            $items = json_decode($raw, true);
+            if (!is_array($items)) continue;
+            foreach ($items as $entry) {
+                if (!is_array($entry)) continue;
+                $name = trim((string)($entry['name'] ?? ''));
+                if ($name === '') continue;
+                $code = \Awz\Allxls\Api\Profiles::normalizePropertyCode($name, '');
+                if ($code === '') continue;
+                // явно замапленное пользователем свойство автосвойством не трогаем
+                if (isset($this->autoPropsMapped[$code])) continue;
+                $fieldKey = 'PROPERTY_'.$code;
+                if (array_key_exists($fieldKey, $saveItem)) continue;
+                $value = $entry['value'] ?? null;
+                if (is_array($value)) continue;
+                $value = trim((string)$value);
+                $unit = trim((string)($entry['unit'] ?? ''));
+                if ($value === '' && $unit === '') continue;
+                if ($value !== '' && $unit !== '') $value .= ' '.$unit;
+                $finalCode = $this->ensureAutoProperty($iblockId, $name, $code);
+                if ($finalCode === '') continue;
+                // свойство найдено по названию, но с другим кодом, который
+                // явно замаплен пользователем — автосвойством не трогаем
+                if (isset($this->autoPropsMapped[strtoupper($finalCode)])) continue;
+                $saveItem['PROPERTY_'.$finalCode] = $value;
+            }
+        }
+    }
+
+    /**
+     * Поиск свойства по коду ИЛИ названию (регистронезависимо, кеш на хит):
+     * существующее свойство может иметь другой символьный код — в этом случае
+     * используется его код. При отсутствии — создание свойства (CIBlockProperty::Add,
+     * тип $type: S — «Строка», L — «Список»; только при $create=true,
+     * иначе возвращается пусто), уникальность кода — суффиксы _2, _3...
+     * После создания кеш свойств сервиса-приемника сбрасывается — иначе
+     * prepareFields не найдет новое свойство до конца хита и значение
+     * молча не запишется.
+     * Возвращает финальный код или ''.
+     */
+    protected function ensureAutoProperty(int $iblockId, string $name, string $code, string $type = 'S', bool $addUnit = true, bool $create = true): string
+    {
+        $type = in_array($type, ['S', 'L'], true) ? $type : 'S';
+        $cacheKey = $iblockId.':'.strtoupper($code);
+        if (array_key_exists($cacheKey, $this->autoPropsCache)) {
+            return $this->autoPropsCache[$cacheKey];
+        }
+        $final = '';
+        $propIterator = \Bitrix\Iblock\PropertyTable::getList([
+            'select' => ['ID', 'CODE', 'NAME'],
+            'filter' => ['=IBLOCK_ID' => $iblockId, '=ACTIVE' => 'Y'],
+        ]);
+        while ($row = $propIterator->fetch()) {
+            $rowCode = strtoupper(trim((string)$row['CODE']));
+            $rowName = mb_strtolower(trim((string)$row['NAME']));
+            // совпадение по коду (транслит названия) или по названию —
+            // существующее свойство могло быть создано с другим кодом
+            if ($rowCode === strtoupper($code) || ($rowName !== '' && $rowName === mb_strtolower(trim($name)))) {
+                $final = trim((string)$row['CODE']);
+                Logger::info('AUTOPROPS: найдено существующее свойство', [
+                    'profile_id' => (int)($this->profileData['ID'] ?? 0),
+                    'iblock_id' => $iblockId,
+                    'property_id' => (int)$row['ID'],
+                    'match_by' => ($rowCode === strtoupper($code)) ? 'code' : 'name',
+                    'name' => $name,
+                    'requested_code' => $code,
+                    'final_code' => $final,
+                ]);
+                break;
+            }
+        }
+        if ($final === '') {
+            if (!$create) {
+                // создание запрещено настройкой сопоставления («Создавать
+                // отсутствующие свойства» выключена) — только существующие
+                Logger::info('AUTOPROPS: свойство не найдено, создание запрещено настройкой', [
+                    'profile_id' => (int)($this->profileData['ID'] ?? 0),
+                    'iblock_id' => $iblockId,
+                    'name' => $name,
+                    'code' => $code,
+                ]);
+                $this->autoPropsCache[$cacheKey] = '';
+                return '';
+            }
+            // создание свойства, уникальность кода — суффиксы _2, _3...
+            $candidate = $code;
+            $n = 1;
+            while (\Bitrix\Iblock\PropertyTable::getCount([
+                '=IBLOCK_ID' => $iblockId,
+                '=CODE' => $candidate,
+            ]) > 0) {
+                $n++;
+                $candidate = $code.'_'.$n;
+            }
+            $arFields = [
+                'IBLOCK_ID' => $iblockId,
+                'NAME' => $name,
+                'CODE' => $candidate,
+                'PROPERTY_TYPE' => $type,
+                'ACTIVE' => 'Y',
+                'SORT' => 500,
+                'MULTIPLE' => 'N',
+            ];
+            if ($type === 'L') {
+                $arFields['LIST_TYPE'] = 'L';
+            }
+            Logger::info('AUTOPROPS: создание свойства (CIBlockProperty::Add)', [
+                'profile_id' => (int)($this->profileData['ID'] ?? 0),
+                'iblock_id' => $iblockId,
+                'fields' => $arFields,
+            ]);
+            $obProperty = new \CIBlockProperty;
+            $newId = $obProperty->Add($arFields);
+            if ($newId) {
+                $final = $candidate;
+                Logger::info('AUTOPROPS: свойство создано', [
+                    'profile_id' => (int)($this->profileData['ID'] ?? 0),
+                    'iblock_id' => $iblockId,
+                    'property_id' => (int)$newId,
+                    'code' => $final,
+                    'name' => $name,
+                ]);
+                // журнал изменений: создание свойства импортом (откат — удаление
+                // свойства с его значениями)
+                try {
+                    \Awz\Allxls\Services\History::log(
+                        \Awz\Allxls\Tables\HistoryTable::ACTION_PROPERTY_ADD,
+                        (int)($this->profileData['ID'] ?? 0),
+                        (string)$iblockId,
+                        (string)(int)$newId,
+                        [],
+                        ['NAME' => $name, 'CODE' => $final, 'PROPERTY_TYPE' => $type]
+                    );
+                } catch (\Throwable $e) {
+                }
+                // новый код — сброс кеша свойств сервиса: PROPERTY_<КОД>
+                // должен резолвиться в этой же строке импорта
+                if (class_exists(\Awz\Allxls\Services\iblock::class)
+                    && method_exists(\Awz\Allxls\Services\iblock::class, 'resetPropsCache')) {
+                    \Awz\Allxls\Services\iblock::resetPropsCache($iblockId);
+                }
+            } else {
+                Logger::warning('AUTOPROPS: свойство НЕ создано', [
+                    'profile_id' => (int)($this->profileData['ID'] ?? 0),
+                    'iblock_id' => $iblockId,
+                    'code' => $code,
+                    'fields' => $arFields,
+                    'last_error' => (string)$obProperty->LAST_ERROR,
+                ]);
+            }
+        }
+        $this->autoPropsCache[$cacheKey] = $final;
+        if ($final === '') {
+            Logger::info('AUTOPROPS: итог — свойство отсутствует (код пуст)', [
+                'profile_id' => (int)($this->profileData['ID'] ?? 0),
+                'iblock_id' => $iblockId,
+                'name' => $name,
+                'code' => $code,
+            ]);
+        }
+        return $final;
+    }
+
+    /**
      * Путь(и) категорий для item.categoryPath по сырому значению колонки
      * categoryId: id (или список id через ,;) → путь(и) '|', склеенные ';'.
      * Значение уже является путем (содержит '|') — возвращается как есть
@@ -2140,6 +2600,34 @@ class Pimport extends Chain\Rules {
             if ($path !== '') $paths[] = $path;
         }
         return $paths ? implode(';', $paths) : '';
+    }
+
+    /**
+     * Привязки разделов инфоблока для id категорий строки (CAT_TREE.BIND).
+     * Лист категорий исключается; неизвестные id пропускаются.
+     *
+     * @param string $value сырое значение колонки categoryId (id или список через ,;)
+     * @param string $sheetName имя листа
+     * @return array список ID разделов (уникальные, >0)
+     */
+    protected function buildCategoryBind(string $value, string $sheetName): array
+    {
+        $value = trim($value);
+        if ($value === '' || !$this->catBind) return [];
+        if ($this->catTreePath !== ''
+            && ProfilesHelper::normColKey($sheetName) === ProfilesHelper::normColKey($this->catTreePath)) {
+            return [];
+        }
+        $ids = [];
+        foreach (preg_split('/[;,]+/u', $value) as $part) {
+            $part = trim($part);
+            if ($part === '' || !isset($this->catBind[$part])) continue;
+            $sectionId = (int)$this->catBind[$part];
+            if ($sectionId > 0 && !in_array($sectionId, $ids, true)) {
+                $ids[] = $sectionId;
+            }
+        }
+        return $ids;
     }
 
     /**
@@ -2496,6 +2984,23 @@ class Pimport extends Chain\Rules {
                     continue;
                 }
 
+                if ($field === 'AUTOPROPS') {
+                    // автосоздание свойств из JSON-агрегата: значения всех
+                    // сопоставлений AUTOPROPS собираются списком (несколько
+                    // колонок могут создавать свойства из своих агрегатов),
+                    // обработка — в processItem
+                    $item['AUTOPROPS'][] = ['value' => $processed, 'settings' => $settings];
+                    $fieldHist[$field][] = ['col' => $colLabel, 'value' => $processed];
+                    $colFinal[] = ['field' => $field, 'value' => $processed];
+                    if ($this->stepByStep) {
+                        for ($ri = $ruleStart, $rc = count(MapRules::$lastApplied); $ri < $rc; $ri++) {
+                            $colRuleTexts[] = ['field' => $field, 'text' => $this->describeRule(MapRules::$lastApplied[$ri])];
+                        }
+                    }
+                    $ruleStart = count(MapRules::$lastApplied);
+                    continue;
+                }
+
                 //if (!array_key_exists($field, $item)) {
                 $item[$field] = $processed;
                 $fieldHist[$field][] = ['col' => $colLabel, 'value' => $processed];
@@ -2803,6 +3308,19 @@ class Pimport extends Chain\Rules {
         $saveItem += $this->systemFields();
         // типы привязки значений свойств (PROPERTY_XXX_BIND) из настроек сопоставления
         $saveItem += $this->propertyBindFields($sheetConfig);
+        // автосвойства из JSON-агрегата (param_json, SETTINGS.AUTO_PROPS):
+        // после правил и явных сопоставлений — пользовательские маппинги
+        // и правила имеют приоритет над автосвойствами
+        $this->applyAutoProps($saveItem, $rawRow, $sheetConfig);
+        // автосвойства из сопоставления AUTOPROPS (JSON-агрегаты колонок,
+        // значения уже обработаны правилами сопоставления)
+        $this->applyAutopropsMapping($saveItem, (string)$entityId);
+        // привязка категорий файла к разделам инфоблока (CAT_TREE.BIND):
+        // прямой ID раздела без резолва по пути названий; сервисный ключ —
+        // в сравнении/хеше полей элемента не участвует
+        if ($this->rowCategoryBind) {
+            $saveItem['CATEGORY_BIND'] = $this->rowCategoryBind;
+        }
         // восстанавливаем флаг пропуска строки
         $this->rowSkipRules = $skipBackup;
 
@@ -2843,6 +3361,12 @@ class Pimport extends Chain\Rules {
             $hasChanges = false;
             foreach ($saveItem as $k => $v) {
                 if (!is_string($k)) {
+                    $hasChanges = true;
+                    break;
+                }
+                // привязка категорий — явное действие пользователя:
+                // обновление раздела выполняется, даже если остальные поля не изменились
+                if ($k === 'CATEGORY_BIND') {
                     $hasChanges = true;
                     break;
                 }
@@ -3003,11 +3527,14 @@ class Pimport extends Chain\Rules {
      */
     protected static function isServiceLoadKey(string $key): bool
     {
+        if ($key === 'CATEGORY_BIND') return true;
+        if ($key === 'AUTOPROPS') return true;
         if (str_starts_with($key, 'SYSTEM_')) return true;
         if (str_ends_with($key, '_BIND')
             || str_ends_with($key, '_MULTI')
             || str_ends_with($key, '_DELIM')
-            || str_ends_with($key, '_CREATE_ENUM')) return true;
+            || str_ends_with($key, '_CREATE_ENUM')
+            || str_ends_with($key, '_FILEHASH')) return true;
         if (preg_match('~^IBLOCK_SECTION_(BIND|PARENT_BIND|CREATE|LEVEL_DELIM|VALUES_DELIM)$~', $key)) return true;
         return false;
     }
@@ -3016,7 +3543,7 @@ class Pimport extends Chain\Rules {
     {
         foreach ($saveItem as $key => $value) {
             if (!is_string($key)) continue;
-            if (str_starts_with($key, 'SYSTEM_') || str_ends_with($key, '_BIND') || str_ends_with($key, '_MULTI')) continue;
+            if (str_starts_with($key, 'SYSTEM_') || str_ends_with($key, '_BIND') || str_ends_with($key, '_MULTI') || str_ends_with($key, '_FILEHASH')) continue;
             // раздел: значение из файла (путь/код/ID) сравнивается с фактическим
             // разделом элемента через резолв сервиса (без создания разделов) —
             // строковое представление (путь) всегда «не совпадает» с ID
@@ -3129,6 +3656,15 @@ class Pimport extends Chain\Rules {
                 $createEnum = strtoupper(trim((string)($mapSettings[$mapIdx]['CREATE_ENUM'] ?? 'Y')));
                 if ($createEnum === 'N') {
                     $binds[$field . '_CREATE_ENUM'] = 'N';
+                }
+                // алгоритм дедупликации изображений для свойств типа F
+                // (IMAGES_CHECK_PARAMS): ''/'path' — md5 исходного URL (без
+                // скачивания), 'i' — i_+md5(габариты+имя+размер), 'wo_name' —
+                // габариты+размер, 'wo_size' — габариты+имя, 'path_sizes' —
+                // габариты+путь, 'md5' — md5 содержимого файла
+                $fileHash = strtolower(trim((string)($mapSettings[$mapIdx]['FILE_HASH'] ?? '')));
+                if ($fileHash !== '' && $fileHash !== 'path') {
+                    $binds[$field . '_FILEHASH'] = $fileHash;
                 }
                 // разделитель множественного значения (DELIMETER из настроек
                 // сопоставления); в сервисе по умолчанию запятая
@@ -3621,6 +4157,13 @@ class Pimport extends Chain\Rules {
         $fail = 0;
         $processed = 0;
         $newLastId = $lastId;
+        Logger::info('ROLLBACK: шаг отката запущен', [
+            'profile_id' => $id,
+            'run_id' => trim((string)$runId),
+            'last_id' => $lastId,
+            'filter' => $filter,
+            'rollable_run_id' => $rollable,
+        ]);
         if (HistoryTable::ensureTable()) {
             try {
                 // откат — от поздних изменений к ранним: последняя запись
@@ -3639,15 +4182,33 @@ class Pimport extends Chain\Rules {
                         $success++;
                     } else {
                         $fail++;
+                        Logger::warning('ROLLBACK: запись журнала не откатана', [
+                            'profile_id' => $id,
+                            'history_id' => $recordId,
+                            'message' => (string)($result['message'] ?? ''),
+                        ]);
                     }
                     $processed++;
                 }
             } catch (\Throwable $e) {
+                Logger::error('ROLLBACK: ошибка шага отката', [
+                    'profile_id' => $id,
+                    'last_id' => $lastId,
+                    'error' => $e->getMessage(),
+                ]);
                 $this->addError(new \Bitrix\Main\Error($e->getMessage(), 'HISTORY_ROLLBACK_STEP_ERROR'));
                 return null;
             }
         }
         $done = $processed < $limit;
+        Logger::info('ROLLBACK: шаг отката завершен', [
+            'profile_id' => $id,
+            'processed' => $processed,
+            'success' => $success,
+            'fail' => $fail,
+            'done' => $done,
+            'new_last_id' => $newLastId,
+        ]);
         if ($done) {
             // откат завершен — разблокируем профиль и снимаем маркер отката
             try {
@@ -4047,6 +4608,11 @@ class Pimport extends Chain\Rules {
                 $this->applyFinishProp($id, $stFin);
                 $this->scheduleFinishClean($id, $stFin);
             }
+        }
+        // история запусков: «Завершить» вручную закрывает активный/приостановленный
+        // прогон (cron-прогоны закрыты Runner'ом, CLI-вызовы не трогаем)
+        if (PHP_SAPI !== 'cli' && $id > 0) {
+            RunLogTable::finalizeActive($id, RunLogTable::STATUS_DONE);
         }
         return ['finished' => true];
     }
