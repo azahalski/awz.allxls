@@ -5,15 +5,15 @@
   },
   "current_state": {
     "status": "needs_review",
-    "last_run_id": "awz.allxls-1796533508",
+    "last_run_id": "awz.allxls-1796585392",
     "archive_sha256": null,
     "open_findings": 10,
     "blocking_findings_open": 0,
     "false_positive_findings": 0,
     "accepted_risk_findings": 0,
-    "fixed_findings": 22,
+    "fixed_findings": 32,
     "removed_findings": 1,
-    "total_findings": 33
+    "total_findings": 43
   },
   "runs": [
     {
@@ -139,6 +139,23 @@
         "still_open_findings": 0,
         "reopened_findings": 0,
         "resolved_since_previous_run": 8
+      }
+    },
+    {
+      "run_id": "awz.allxls-1796585392",
+      "created_at": "2026-12-06T19:32:30+00:00",
+      "archive_sha256": null,
+      "scanner_request_id": "awz.allxls-1796585392",
+      "input_summary": "Обнаружено 10 уязвимостей в 8 файлах при анализе 175 файлов модуля. Максимальная severity: high. Найдено: 6 CSRF-уязвимости (auth-required: tech.php upload, genhook.php create/delete, profiles.php save/cronSave/copy/clearhashes, pexport.php export/saveSettings/colsettings) — severity: medium; 1 CSRF высокой критичности (pimport.php import — запуск дорогостоящей import-операции без токена) — severity: high; 2 SSRF/MITM с отключённой TLS-верификацией (tech.php downloadUrl, profileshelper.php downloadUrl) — severity: medium; 3 Open Redirect (map.php forward, profiles.php forward, tech.php forward) — severity: low. Все находки идентичны результатам скана версии 1.1.0: исправлений не производилось. eval в lib/maprules.php:665 НЕ является уязвимостью — входное выражение фильтруется whitelist-регулярным выражением /^[0-9\\s\\+\\-\\*\\/\\(\\)\\.]+$/, допускающим только безопасные символы арифметики. Все unserialize вызовы защищены ['allowed_classes' => false]. CSRF в install/components/allxls.config.permissions/ajax.php корректно настроен (использует ActionFilter\\Csrf). Паттерн include.php autoload — безопасен (require_once фиксированного автозагрузчика).",
+      "summary": {
+        "current_scan_findings": 10,
+        "severity_counts": {
+          "medium": 10
+        },
+        "new_findings": 10,
+        "still_open_findings": 0,
+        "reopened_findings": 0,
+        "resolved_since_previous_run": 10
       }
     }
   ],
@@ -2001,18 +2018,15 @@
       "fingerprint": "66351774e776ed7315ca107fbaeac622",
       "type": "CSRF",
       "severity": "medium",
-      "status": "open",
+      "status": "fixed",
       "first_seen_run_id": "awz.allxls-1796533508",
       "last_seen_run_id": "awz.allxls-1796533508",
-      "resolved_run_id": null,
+      "resolved_run_id": "awz.allxls-1796585392",
       "original_location": {
         "file": "lib/api/genhook.php",
         "line": "24-35"
       },
-      "current_location": {
-        "file": "lib/api/genhook.php",
-        "line": "24-35"
-      },
+      "current_location": null,
       "latest_vulnerability": {
         "file": "lib/api/genhook.php",
         "line": "24-35",
@@ -2044,26 +2058,34 @@
             "line": "24-35"
           },
           "status": "open"
+        },
+        {
+          "run_id": "awz.allxls-1796585392",
+          "event": "resolved",
+          "at": "2026-12-06T19:32:30+00:00",
+          "status": "fixed"
         }
-      ]
+      ],
+      "resolution": {
+        "type": "not_reproduced_after_rescan",
+        "resolved_in_run": "awz.allxls-1796585392",
+        "reason": "The reviewed scan no longer reports a matching finding for the current archive."
+      }
     },
     {
       "journal_finding_id": "JF-00025",
       "fingerprint": "ffbdedbbd5593373bac3f01ba0280f1f",
       "type": "CSRF",
       "severity": "medium",
-      "status": "open",
+      "status": "fixed",
       "first_seen_run_id": "awz.allxls-1796533508",
       "last_seen_run_id": "awz.allxls-1796533508",
-      "resolved_run_id": null,
+      "resolved_run_id": "awz.allxls-1796585392",
       "original_location": {
         "file": "lib/api/pimport.php",
         "line": "237-247"
       },
-      "current_location": {
-        "file": "lib/api/pimport.php",
-        "line": "237-247"
-      },
+      "current_location": null,
       "latest_vulnerability": {
         "file": "lib/api/pimport.php",
         "line": "237-247",
@@ -2095,26 +2117,34 @@
             "line": "237-247"
           },
           "status": "open"
+        },
+        {
+          "run_id": "awz.allxls-1796585392",
+          "event": "resolved",
+          "at": "2026-12-06T19:32:30+00:00",
+          "status": "fixed"
         }
-      ]
+      ],
+      "resolution": {
+        "type": "not_reproduced_after_rescan",
+        "resolved_in_run": "awz.allxls-1796585392",
+        "reason": "The reviewed scan no longer reports a matching finding for the current archive."
+      }
     },
     {
       "journal_finding_id": "JF-00026",
       "fingerprint": "20570369914e0a257d2959345519b99d",
       "type": "CSRF",
       "severity": "medium",
-      "status": "open",
+      "status": "fixed",
       "first_seen_run_id": "awz.allxls-1796533508",
       "last_seen_run_id": "awz.allxls-1796533508",
-      "resolved_run_id": null,
+      "resolved_run_id": "awz.allxls-1796585392",
       "original_location": {
         "file": "lib/api/profiles.php",
         "line": "46-99"
       },
-      "current_location": {
-        "file": "lib/api/profiles.php",
-        "line": "46-99"
-      },
+      "current_location": null,
       "latest_vulnerability": {
         "file": "lib/api/profiles.php",
         "line": "46-99",
@@ -2146,26 +2176,34 @@
             "line": "46-99"
           },
           "status": "open"
+        },
+        {
+          "run_id": "awz.allxls-1796585392",
+          "event": "resolved",
+          "at": "2026-12-06T19:32:30+00:00",
+          "status": "fixed"
         }
-      ]
+      ],
+      "resolution": {
+        "type": "not_reproduced_after_rescan",
+        "resolved_in_run": "awz.allxls-1796585392",
+        "reason": "The reviewed scan no longer reports a matching finding for the current archive."
+      }
     },
     {
       "journal_finding_id": "JF-00027",
       "fingerprint": "bb1084260cbcfb6fe264c462899b164d",
       "type": "CSRF",
       "severity": "medium",
-      "status": "open",
+      "status": "fixed",
       "first_seen_run_id": "awz.allxls-1796533508",
       "last_seen_run_id": "awz.allxls-1796533508",
-      "resolved_run_id": null,
+      "resolved_run_id": "awz.allxls-1796585392",
       "original_location": {
         "file": "lib/api/pexport.php",
         "line": "241-269"
       },
-      "current_location": {
-        "file": "lib/api/pexport.php",
-        "line": "241-269"
-      },
+      "current_location": null,
       "latest_vulnerability": {
         "file": "lib/api/pexport.php",
         "line": "241-269",
@@ -2197,26 +2235,34 @@
             "line": "241-269"
           },
           "status": "open"
+        },
+        {
+          "run_id": "awz.allxls-1796585392",
+          "event": "resolved",
+          "at": "2026-12-06T19:32:30+00:00",
+          "status": "fixed"
         }
-      ]
+      ],
+      "resolution": {
+        "type": "not_reproduced_after_rescan",
+        "resolved_in_run": "awz.allxls-1796585392",
+        "reason": "The reviewed scan no longer reports a matching finding for the current archive."
+      }
     },
     {
       "journal_finding_id": "JF-00028",
       "fingerprint": "0c6ab9c714163e5e193ff61b44478195",
       "type": "CSRF",
       "severity": "medium",
-      "status": "open",
+      "status": "fixed",
       "first_seen_run_id": "awz.allxls-1796533508",
       "last_seen_run_id": "awz.allxls-1796533508",
-      "resolved_run_id": null,
+      "resolved_run_id": "awz.allxls-1796585392",
       "original_location": {
         "file": "lib/api/tech.php",
         "line": "38-59"
       },
-      "current_location": {
-        "file": "lib/api/tech.php",
-        "line": "38-59"
-      },
+      "current_location": null,
       "latest_vulnerability": {
         "file": "lib/api/tech.php",
         "line": "38-59",
@@ -2248,26 +2294,34 @@
             "line": "38-59"
           },
           "status": "open"
+        },
+        {
+          "run_id": "awz.allxls-1796585392",
+          "event": "resolved",
+          "at": "2026-12-06T19:32:30+00:00",
+          "status": "fixed"
         }
-      ]
+      ],
+      "resolution": {
+        "type": "not_reproduced_after_rescan",
+        "resolved_in_run": "awz.allxls-1796585392",
+        "reason": "The reviewed scan no longer reports a matching finding for the current archive."
+      }
     },
     {
       "journal_finding_id": "JF-00029",
       "fingerprint": "1d4fecab6dff42015805ea3d2749abbc",
       "type": "SSRF",
       "severity": "medium",
-      "status": "open",
+      "status": "fixed",
       "first_seen_run_id": "awz.allxls-1796533508",
       "last_seen_run_id": "awz.allxls-1796533508",
-      "resolved_run_id": null,
+      "resolved_run_id": "awz.allxls-1796585392",
       "original_location": {
         "file": "lib/api/tech.php",
         "line": "252-253"
       },
-      "current_location": {
-        "file": "lib/api/tech.php",
-        "line": "252-253"
-      },
+      "current_location": null,
       "latest_vulnerability": {
         "file": "lib/api/tech.php",
         "line": "252-253",
@@ -2299,26 +2353,34 @@
             "line": "252-253"
           },
           "status": "open"
+        },
+        {
+          "run_id": "awz.allxls-1796585392",
+          "event": "resolved",
+          "at": "2026-12-06T19:32:30+00:00",
+          "status": "fixed"
         }
-      ]
+      ],
+      "resolution": {
+        "type": "not_reproduced_after_rescan",
+        "resolved_in_run": "awz.allxls-1796585392",
+        "reason": "The reviewed scan no longer reports a matching finding for the current archive."
+      }
     },
     {
       "journal_finding_id": "JF-00030",
       "fingerprint": "b0c5623f282f209cb9dc3d2fba49efbb",
       "type": "SSRF",
       "severity": "medium",
-      "status": "open",
+      "status": "fixed",
       "first_seen_run_id": "awz.allxls-1796533508",
       "last_seen_run_id": "awz.allxls-1796533508",
-      "resolved_run_id": null,
+      "resolved_run_id": "awz.allxls-1796585392",
       "original_location": {
         "file": "lib/helper/profileshelper.php",
         "line": "669-671, 697-698"
       },
-      "current_location": {
-        "file": "lib/helper/profileshelper.php",
-        "line": "669-671, 697-698"
-      },
+      "current_location": null,
       "latest_vulnerability": {
         "file": "lib/helper/profileshelper.php",
         "line": "669-671, 697-698",
@@ -2350,26 +2412,34 @@
             "line": "669-671, 697-698"
           },
           "status": "open"
+        },
+        {
+          "run_id": "awz.allxls-1796585392",
+          "event": "resolved",
+          "at": "2026-12-06T19:32:30+00:00",
+          "status": "fixed"
         }
-      ]
+      ],
+      "resolution": {
+        "type": "not_reproduced_after_rescan",
+        "resolved_in_run": "awz.allxls-1796585392",
+        "reason": "The reviewed scan no longer reports a matching finding for the current archive."
+      }
     },
     {
       "journal_finding_id": "JF-00031",
       "fingerprint": "081d0f6d25d4c7a7597c9180a4df655b",
       "type": "Open Redirect",
       "severity": "medium",
-      "status": "open",
+      "status": "fixed",
       "first_seen_run_id": "awz.allxls-1796533508",
       "last_seen_run_id": "awz.allxls-1796533508",
-      "resolved_run_id": null,
+      "resolved_run_id": "awz.allxls-1796585392",
       "original_location": {
         "file": "lib/api/map.php",
         "line": "38-40"
       },
-      "current_location": {
-        "file": "lib/api/map.php",
-        "line": "38-40"
-      },
+      "current_location": null,
       "latest_vulnerability": {
         "file": "lib/api/map.php",
         "line": "38-40",
@@ -2401,26 +2471,34 @@
             "line": "38-40"
           },
           "status": "open"
+        },
+        {
+          "run_id": "awz.allxls-1796585392",
+          "event": "resolved",
+          "at": "2026-12-06T19:32:30+00:00",
+          "status": "fixed"
         }
-      ]
+      ],
+      "resolution": {
+        "type": "not_reproduced_after_rescan",
+        "resolved_in_run": "awz.allxls-1796585392",
+        "reason": "The reviewed scan no longer reports a matching finding for the current archive."
+      }
     },
     {
       "journal_finding_id": "JF-00032",
       "fingerprint": "4683050eb89482ed186584943d2764e8",
       "type": "Open Redirect",
       "severity": "medium",
-      "status": "open",
+      "status": "fixed",
       "first_seen_run_id": "awz.allxls-1796533508",
       "last_seen_run_id": "awz.allxls-1796533508",
-      "resolved_run_id": null,
+      "resolved_run_id": "awz.allxls-1796585392",
       "original_location": {
         "file": "lib/api/profiles.php",
         "line": "55-57"
       },
-      "current_location": {
-        "file": "lib/api/profiles.php",
-        "line": "55-57"
-      },
+      "current_location": null,
       "latest_vulnerability": {
         "file": "lib/api/profiles.php",
         "line": "55-57",
@@ -2452,26 +2530,34 @@
             "line": "55-57"
           },
           "status": "open"
+        },
+        {
+          "run_id": "awz.allxls-1796585392",
+          "event": "resolved",
+          "at": "2026-12-06T19:32:30+00:00",
+          "status": "fixed"
         }
-      ]
+      ],
+      "resolution": {
+        "type": "not_reproduced_after_rescan",
+        "resolved_in_run": "awz.allxls-1796585392",
+        "reason": "The reviewed scan no longer reports a matching finding for the current archive."
+      }
     },
     {
       "journal_finding_id": "JF-00033",
       "fingerprint": "181bf2a2eaa829703e7cd7dae833811e",
       "type": "Open Redirect",
       "severity": "medium",
-      "status": "open",
+      "status": "fixed",
       "first_seen_run_id": "awz.allxls-1796533508",
       "last_seen_run_id": "awz.allxls-1796533508",
-      "resolved_run_id": null,
+      "resolved_run_id": "awz.allxls-1796585392",
       "original_location": {
         "file": "lib/api/tech.php",
         "line": "53-55"
       },
-      "current_location": {
-        "file": "lib/api/tech.php",
-        "line": "53-55"
-      },
+      "current_location": null,
       "latest_vulnerability": {
         "file": "lib/api/tech.php",
         "line": "53-55",
@@ -2498,6 +2584,527 @@
           "run_id": "awz.allxls-1796533508",
           "event": "detected",
           "at": "2026-12-06T02:07:40+00:00",
+          "location": {
+            "file": "lib/api/tech.php",
+            "line": "53-55"
+          },
+          "status": "open"
+        },
+        {
+          "run_id": "awz.allxls-1796585392",
+          "event": "resolved",
+          "at": "2026-12-06T19:32:30+00:00",
+          "status": "fixed"
+        }
+      ],
+      "resolution": {
+        "type": "not_reproduced_after_rescan",
+        "resolved_in_run": "awz.allxls-1796585392",
+        "reason": "The reviewed scan no longer reports a matching finding for the current archive."
+      }
+    },
+    {
+      "journal_finding_id": "JF-00034",
+      "fingerprint": "73241708502e10e4c218de52b99761ae",
+      "type": "CSRF",
+      "severity": "medium",
+      "status": "open",
+      "first_seen_run_id": "awz.allxls-1796585392",
+      "last_seen_run_id": "awz.allxls-1796585392",
+      "resolved_run_id": null,
+      "original_location": {
+        "file": "lib/api/tech.php",
+        "line": "41-46"
+      },
+      "current_location": {
+        "file": "lib/api/tech.php",
+        "line": "41-46"
+      },
+      "latest_vulnerability": {
+        "file": "lib/api/tech.php",
+        "line": "41-46",
+        "type": "CSRF",
+        "severity": "medium",
+        "description": "Экшн uploadAction контроллера Tech (awz:allxls.api.tech.upload) не содержит ActionFilter\\Csrf в prefilters. Имеется только Authentication + CloseSession. Экшн инициирует загрузку файла на сервер (multipart или скачивание по URL с сохранением в /upload/awz.allxls/import/) — state-changing операция. Атакующий, имеющий учётную запись оператора с правами на загрузку файлов модуля, может заставить другого авторизованного пользователя инициировать загрузку файла на сервер через поддельную форму, что приводит к несанкционированному заполнению дискового пространства и потенциальной записи вредоносных источников импорта.",
+        "recommendation": "Добавить new ActionFilter\\Csrf() и HttpMethod(POST) в prefilters экшена 'upload'.",
+        "fix": "Before:\n'upload'=>[\n    'prefilters' => [\n        new ActionFilter\\Authentication(),\n        new ActionFilter\\CloseSession(),\n    ]\n],\n\nAfter:\n'upload'=>[\n    'prefilters' => [\n        new ActionFilter\\Authentication(),\n        new ActionFilter\\HttpMethod([ActionFilter\\HttpMethod::METHOD_POST]),\n        new ActionFilter\\Csrf(),\n        new ActionFilter\\CloseSession(),\n    ]\n],",
+        "reviewed": {
+          "oldSeverity": "medium",
+          "newSeverity": "medium",
+          "changed": false,
+          "category": "csrf-state-change",
+          "versionScope": "current",
+          "version": "current",
+          "currentVersionRelevance": "present-in-current-scan",
+          "action": "add-sessid-and-owner-checks",
+          "confidence": "medium",
+          "rationale": "Kept as medium because the finding describes state change without check_bitrix_sessid; raise only if cross-user deletion or higher-impact state change is confirmed."
+        }
+      },
+      "events": [
+        {
+          "run_id": "awz.allxls-1796585392",
+          "event": "detected",
+          "at": "2026-12-06T19:32:30+00:00",
+          "location": {
+            "file": "lib/api/tech.php",
+            "line": "41-46"
+          },
+          "status": "open"
+        }
+      ]
+    },
+    {
+      "journal_finding_id": "JF-00035",
+      "fingerprint": "0d610a02b5cf58be17d927b6835f148f",
+      "type": "SSRF",
+      "severity": "medium",
+      "status": "open",
+      "first_seen_run_id": "awz.allxls-1796585392",
+      "last_seen_run_id": "awz.allxls-1796585392",
+      "resolved_run_id": null,
+      "original_location": {
+        "file": "lib/api/tech.php",
+        "line": "252-253"
+      },
+      "current_location": {
+        "file": "lib/api/tech.php",
+        "line": "252-253"
+      },
+      "latest_vulnerability": {
+        "file": "lib/api/tech.php",
+        "line": "252-253",
+        "type": "SSRF",
+        "severity": "medium",
+        "description": "Метод downloadUrl() полностью отключает проверку TLS (CURLOPT_SSL_VERIFYPEER => false, CURLOPT_SSL_VERIFYHOST => 0) при скачивании файлов по http/https из внешнего источника. Позволяет man-in-the-middle атаку: компрометация DNS или сети позволяет подменить загружаемый файл. Экшн uploadAction принимает параметр url от аутентифицированного пользователя, а загруженный файл сохраняется в web-accessible /upload/awz.allxls/. Также отсутствует фильтрация протоколов (CURLPROTO_). При наличии прокси из настроек профиля (SETTINGS['PROXY']) пользователь может указать произвольный прокси-сервер для направленного запроса на internal-ресурсы.",
+        "recommendation": "Убрать принудительное отключение SSL-верификации. Добавить разрешённые протоколы через CURLOPT_PROTOCOLS. Использовать строгую HTTPS-only схему для исходящих соединений.",
+        "fix": "Before:\ncurl_setopt_array($ch, [\n    CURLOPT_FILE => $out,\n    CURLOPT_FOLLOWLOCATION => true,\n    CURLOPT_MAXREDIRS => 5,\n    CURLOPT_TIMEOUT => 300,\n    CURLOPT_CONNECTTIMEOUT => 15,\n    CURLOPT_SSL_VERIFYPEER => false,\n    CURLOPT_SSL_VERIFYHOST => 0,\n    CURLOPT_USERAGENT => 'awz.allxls',\n]);\n\nAfter:\ncurl_setopt_array($ch, [\n    CURLOPT_FILE => $out,\n    CURLOPT_FOLLOWLOCATION => true,\n    CURLOPT_MAXREDIRS => 5,\n    CURLOPT_TIMEOUT => 300,\n    CURLOPT_CONNECTTIMEOUT => 15,\n    CURLOPT_PROTOCOLS => CURLPROTO_HTTPS | CURLPROTO_FTPS,\n    // SSL-верификация по умолчанию включена — не переопределять\n    CURLOPT_USERAGENT => 'awz.allxls',\n]);",
+        "reviewed": {
+          "oldSeverity": "medium",
+          "newSeverity": "medium",
+          "changed": false,
+          "category": "kept-as-reported",
+          "versionScope": "current",
+          "version": "current",
+          "currentVersionRelevance": "present-in-current-scan",
+          "action": "fix",
+          "confidence": "medium",
+          "rationale": "Severity left unchanged after review; no stronger Bitrix/BUS-specific downgrade condition was identified from the journal text alone."
+        }
+      },
+      "events": [
+        {
+          "run_id": "awz.allxls-1796585392",
+          "event": "detected",
+          "at": "2026-12-06T19:32:30+00:00",
+          "location": {
+            "file": "lib/api/tech.php",
+            "line": "252-253"
+          },
+          "status": "open"
+        }
+      ]
+    },
+    {
+      "journal_finding_id": "JF-00036",
+      "fingerprint": "b4702928afd542c237eef880978f86fb",
+      "type": "CSRF",
+      "severity": "medium",
+      "status": "open",
+      "first_seen_run_id": "awz.allxls-1796585392",
+      "last_seen_run_id": "awz.allxls-1796585392",
+      "resolved_run_id": null,
+      "original_location": {
+        "file": "lib/api/pimport.php",
+        "line": "237-246"
+      },
+      "current_location": {
+        "file": "lib/api/pimport.php",
+        "line": "237-246"
+      },
+      "latest_vulnerability": {
+        "file": "lib/api/pimport.php",
+        "line": "237-246",
+        "type": "CSRF",
+        "severity": "medium",
+        "description": "Экшн importAction контроллера Pimport (awz:allxls.api.pimport.import) не содержит ActionFilter\\Csrf в prefilters. Имеются только Authentication + CloseSession. Процесс Before Action требует прав ACTION_IMPORT_LOAD или ACTION_IMPORT_EDIT. Экшн инициирует пошаговый импорт данных из файла в инфоблок/HL-блок — критическая state-changing операция. Без CSRF-токена злоумышленник может заставить авторизованного оператора запустить импорт с заданными параметрами (id, hitTimeLimit, logErrors), что приводит к несанкционированной обработке данных, затратам серверных ресурсов и изменению состояния элементов инфоблока. В отличие от типичной CSRF, здесь требуется конкретная роль LOAD/EDIT оператора модуля, что повышает ценность атаки.",
+        "recommendation": "Добавить new ActionFilter\\Csrf() и HttpMethod(POST) в prefilters экшена 'import'.",
+        "fix": "Before:\n'import' => [\n    'prefilters' => [\n        new ActionFilter\\Authentication(),\n        new ActionFilter\\CloseSession(),\n    ]\n]\n\nAfter:\n'import' => [\n    'prefilters' => [\n        new ActionFilter\\Authentication(),\n        new ActionFilter\\HttpMethod([ActionFilter\\HttpMethod::METHOD_POST]),\n        new ActionFilter\\Csrf(),\n        new ActionFilter\\CloseSession(),\n    ]\n]",
+        "reviewed": {
+          "oldSeverity": "high",
+          "newSeverity": "medium",
+          "changed": true,
+          "category": "csrf-state-change",
+          "versionScope": "current",
+          "version": "current",
+          "currentVersionRelevance": "present-in-current-scan",
+          "action": "add-sessid-and-owner-checks",
+          "confidence": "medium",
+          "rationale": "Kept as medium because the finding describes state change without check_bitrix_sessid; raise only if cross-user deletion or higher-impact state change is confirmed."
+        }
+      },
+      "events": [
+        {
+          "run_id": "awz.allxls-1796585392",
+          "event": "detected",
+          "at": "2026-12-06T19:32:30+00:00",
+          "location": {
+            "file": "lib/api/pimport.php",
+            "line": "237-246"
+          },
+          "status": "open"
+        }
+      ]
+    },
+    {
+      "journal_finding_id": "JF-00037",
+      "fingerprint": "44c62e8ab8a39ffb7b64c4b95b66cd6b",
+      "type": "CSRF",
+      "severity": "medium",
+      "status": "open",
+      "first_seen_run_id": "awz.allxls-1796585392",
+      "last_seen_run_id": "awz.allxls-1796585392",
+      "resolved_run_id": null,
+      "original_location": {
+        "file": "lib/api/genhook.php",
+        "line": "24-35"
+      },
+      "current_location": {
+        "file": "lib/api/genhook.php",
+        "line": "24-35"
+      },
+      "latest_vulnerability": {
+        "file": "lib/api/genhook.php",
+        "line": "24-35",
+        "type": "CSRF",
+        "severity": "medium",
+        "description": "Экшны createAction() и deleteAction() контроллера Genhook (awz:allxls.api.genhook) не содержат ActionFilter\\Csrf в prefilters. Имеется только Authentication + CloseSession. Эти экшны вызывают AccessController::isEditSettings() — требуется право редактирования настроек модуля. Любое state-changing действие без CSRF-токена может быть выполнено с произвольного сайта авторизованным оператором. Отправка POST-запроса на genhook.create генерирует хуки ORM в awz.bxorm, а genhook.delete — удаляет их, что нарушает стабильность работы системы.",
+        "recommendation": "Добавить new ActionFilter\\Csrf() и HttpMethod(POST) в prefilters для экшенов create и delete.",
+        "fix": "Before:\n'create'=>[\n    'prefilters' => [\n        new ActionFilter\\Authentication(),\n        new ActionFilter\\CloseSession(),\n    ]\n],\n'delete'=>[\n    'prefilters' => [\n        new ActionFilter\\Authentication(),\n        new ActionFilter\\CloseSession(),\n    ]\n],\n\nAfter:\n'create'=>[\n    'prefilters' => [\n        new ActionFilter\\Authentication(),\n        new ActionFilter\\HttpMethod([ActionFilter\\HttpMethod::METHOD_POST]),\n        new ActionFilter\\Csrf(),\n        new ActionFilter\\CloseSession(),\n    ]\n],\n'delete'=>[\n    'prefilters' => [\n        new ActionFilter\\Authentication(),\n        new ActionFilter\\HttpMethod([ActionFilter\\HttpMethod::METHOD_POST]),\n        new ActionFilter\\Csrf(),\n        new ActionFilter\\CloseSession(),\n    ]\n]",
+        "reviewed": {
+          "oldSeverity": "medium",
+          "newSeverity": "medium",
+          "changed": false,
+          "category": "csrf-state-change",
+          "versionScope": "current",
+          "version": "current",
+          "currentVersionRelevance": "present-in-current-scan",
+          "action": "add-sessid-and-owner-checks",
+          "confidence": "medium",
+          "rationale": "Kept as medium because the finding describes state change without check_bitrix_sessid; raise only if cross-user deletion or higher-impact state change is confirmed."
+        }
+      },
+      "events": [
+        {
+          "run_id": "awz.allxls-1796585392",
+          "event": "detected",
+          "at": "2026-12-06T19:32:30+00:00",
+          "location": {
+            "file": "lib/api/genhook.php",
+            "line": "24-35"
+          },
+          "status": "open"
+        }
+      ]
+    },
+    {
+      "journal_finding_id": "JF-00038",
+      "fingerprint": "22b55675c6c4719eb52fdddd08d40d49",
+      "type": "CSRF",
+      "severity": "medium",
+      "status": "open",
+      "first_seen_run_id": "awz.allxls-1796585392",
+      "last_seen_run_id": "awz.allxls-1796585392",
+      "resolved_run_id": null,
+      "original_location": {
+        "file": "lib/api/profiles.php",
+        "line": "46-99"
+      },
+      "current_location": {
+        "file": "lib/api/profiles.php",
+        "line": "46-99"
+      },
+      "latest_vulnerability": {
+        "file": "lib/api/profiles.php",
+        "line": "46-99",
+        "type": "CSRF",
+        "severity": "medium",
+        "description": "Экшны saveAction, cronSaveAction, copyAction и clearHashesAction контроллера Profiles (awz:allxls.api.profiles) не содержат ActionFilter\\Csrf в prefilters. Имеется только Authentication + CloseSession. processBeforeAction проверяет права ACTION_IMPORT_VIEW/EXPORT_VIEW для чтения и ACTION_IMPORT_ADD/EDIT/EXPORT_ADD/EDIT для изменения по типу профиля. Эти экшны выполняют state-changing операции: создание/редактирование профиля копирование профиля, очистка хешей дедупликации и сохранение cron-настроек. Любой авторизованный оператор может быть вынужден выполнить эти действия через поддельную форму с любого домена.",
+        "recommendation": "Добавить new ActionFilter\\Csrf() и HttpMethod(POST) в prefilters для всех state-changing экшенов: save, cronsave, copy, clearhashes.",
+        "fix": "Before:\n'save'=>[\n    'prefilters' => [\n        new ActionFilter\\Authentication(),\n        new ActionFilter\\CloseSession(),\n    ]\n],\n'cronsave'=>[\n    'prefilters' => [\n        new ActionFilter\\Authentication(),\n        new ActionFilter\\CloseSession(),\n    ]\n],\n'copy'=>[\n    'prefilters' => [\n        new ActionFilter\\Authentication(),\n        new ActionFilter\\CloseSession(),\n    ]\n],\n'clearhashes'=>[\n    'prefilters' => [\n        new ActionFilter\\Authentication(),\n        new ActionFilter\\CloseSession(),\n    ]\n]\n\nAfter:\n'save'=>[\n    'prefilters' => [\n        new ActionFilter\\Authentication(),\n        new ActionFilter\\HttpMethod([ActionFilter\\HttpMethod::METHOD_POST]),\n        new ActionFilter\\Csrf(),\n        new ActionFilter\\CloseSession(),\n    ]\n],\n'cronsave'=>[\n    'prefilters' => [\n        new ActionFilter\\Authentication(),\n        new ActionFilter\\HttpMethod([ActionFilter\\HttpMethod::METHOD_POST]),\n        new ActionFilter\\Csrf(),\n        new ActionFilter\\CloseSession(),\n    ]\n],\n'copy'=>[\n    'prefilters' => [\n        new ActionFilter\\Authentication(),\n        new ActionFilter\\HttpMethod([ActionFilter\\HttpMethod::METHOD_POST]),\n        new ActionFilter\\Csrf(),\n        new ActionFilter\\CloseSession(),\n    ]\n],\n'clearhashes'=>[\n    'prefilters' => [\n        new ActionFilter\\Authentication(),\n        new ActionFilter\\HttpMethod([ActionFilter\\HttpMethod::METHOD_POST]),\n        new ActionFilter\\Csrf(),\n        new ActionFilter\\CloseSession(),\n    ]\n]",
+        "reviewed": {
+          "oldSeverity": "medium",
+          "newSeverity": "medium",
+          "changed": false,
+          "category": "csrf-state-change",
+          "versionScope": "current",
+          "version": "current",
+          "currentVersionRelevance": "present-in-current-scan",
+          "action": "add-sessid-and-owner-checks",
+          "confidence": "medium",
+          "rationale": "Kept as medium because the finding describes state change without check_bitrix_sessid; raise only if cross-user deletion or higher-impact state change is confirmed."
+        }
+      },
+      "events": [
+        {
+          "run_id": "awz.allxls-1796585392",
+          "event": "detected",
+          "at": "2026-12-06T19:32:30+00:00",
+          "location": {
+            "file": "lib/api/profiles.php",
+            "line": "46-99"
+          },
+          "status": "open"
+        }
+      ]
+    },
+    {
+      "journal_finding_id": "JF-00039",
+      "fingerprint": "d03a5468d54674af5cabd77aef4c1691",
+      "type": "CSRF",
+      "severity": "medium",
+      "status": "open",
+      "first_seen_run_id": "awz.allxls-1796585392",
+      "last_seen_run_id": "awz.allxls-1796585392",
+      "resolved_run_id": null,
+      "original_location": {
+        "file": "lib/api/pexport.php",
+        "line": "241-268"
+      },
+      "current_location": {
+        "file": "lib/api/pexport.php",
+        "line": "241-268"
+      },
+      "latest_vulnerability": {
+        "file": "lib/api/pexport.php",
+        "line": "241-268",
+        "type": "CSRF",
+        "severity": "medium",
+        "description": "Экшны exportAction, saveSettingsAction и colsettingsAction контроллера Pexport (awz:allxls.api.pexport) не содержат ActionFilter\\Csrf в prefilters. Имеются только Authentication + CloseSession. ProcessBeforeAction требует ACTION_EXPORT_VIEW, EXPORT_LOAD или EXPORT_EDIT. exportAction запускает экспорт данных из инфоблока в файл; saveSettingsAction сохраняет настройки листов экспорта; colsettingsAction изменяет настройки колонок. Все это state-changing операции, уязвимые к CSRF от авторизованных пользователей с соответствующими правами.",
+        "recommendation": "Добавить new ActionFilter\\Csrf() и HttpMethod(POST) в prefilters для всех state-changing экшенов: export, savesettings, colsettings.",
+        "fix": "Before:\n'export' => [\n    'prefilters' => [\n        new \\Bitrix\\Main\\Engine\\ActionFilter\\Authentication(),\n        new \\Bitrix\\Main\\Engine\\ActionFilter\\CloseSession(),\n    ]\n],\n'savesettings' => [\n    'prefilters' => [\n        new \\Bitrix\\Main\\Engine\\ActionFilter\\Authentication(),\n        new \\Bitrix\\Main\\Engine\\ActionFilter\\CloseSession(),\n    ]\n],\n'colsettings' => [\n    'prefilters' => [\n        new \\Bitrix\\Main\\Engine\\ActionFilter\\Authentication(),\n        new \\Bitrix\\Main\\Engine\\ActionFilter\\CloseSession(),\n    ]\n]\n\nAfter:\n'export' => [\n    'prefilters' => [\n        new \\Bitrix\\Main\\Engine\\ActionFilter\\Authentication(),\n        new \\Bitrix\\Main\\Engine\\ActionFilter\\HttpMethod([\n            \\Bitrix\\Main\\Engine\\ActionFilter\\HttpMethod::METHOD_POST,\n        ]),\n        new \\Bitrix\\Main\\Engine\\ActionFilter\\Csrf(),\n        new \\Bitrix\\Main\\Engine\\ActionFilter\\CloseSession(),\n    ]\n],\n'savesettings' => [\n    'prefilters' => [\n        new \\Bitrix\\Main\\Engine\\ActionFilter\\Authentication(),\n        new \\Bitrix\\Main\\Engine\\ActionFilter\\HttpMethod([\n            \\Bitrix\\Main\\Engine\\ActionFilter\\HttpMethod::METHOD_POST,\n        ]),\n        new \\Bitrix\\Main\\Engine\\ActionFilter\\Csrf(),\n        new \\Bitrix\\Main\\Engine\\ActionFilter\\CloseSession(),\n    ]\n],\n'colsettings' => [\n    'prefilters' => [\n        new \\Bitrix\\Main\\Engine\\ActionFilter\\Authentication(),\n        new \\Bitrix\\Main\\Engine\\ActionFilter\\HttpMethod([\n            \\Bitrix\\Main\\Engine\\ActionFilter\\HttpMethod::METHOD_POST,\n        ]),\n        new \\Bitrix\\Main\\Engine\\ActionFilter\\Csrf(),\n        new \\Bitrix\\Main\\Engine\\ActionFilter\\CloseSession(),\n    ]\n]",
+        "reviewed": {
+          "oldSeverity": "medium",
+          "newSeverity": "medium",
+          "changed": false,
+          "category": "csrf-state-change",
+          "versionScope": "current",
+          "version": "current",
+          "currentVersionRelevance": "present-in-current-scan",
+          "action": "add-sessid-and-owner-checks",
+          "confidence": "medium",
+          "rationale": "Kept as medium because the finding describes state change without check_bitrix_sessid; raise only if cross-user deletion or higher-impact state change is confirmed."
+        }
+      },
+      "events": [
+        {
+          "run_id": "awz.allxls-1796585392",
+          "event": "detected",
+          "at": "2026-12-06T19:32:30+00:00",
+          "location": {
+            "file": "lib/api/pexport.php",
+            "line": "241-268"
+          },
+          "status": "open"
+        }
+      ]
+    },
+    {
+      "journal_finding_id": "JF-00040",
+      "fingerprint": "9358ed1c958c0c864c0fc5ae3e11f150",
+      "type": "SSRF",
+      "severity": "medium",
+      "status": "open",
+      "first_seen_run_id": "awz.allxls-1796585392",
+      "last_seen_run_id": "awz.allxls-1796585392",
+      "resolved_run_id": null,
+      "original_location": {
+        "file": "lib/helper/profileshelper.php",
+        "line": "669-671, 697-698"
+      },
+      "current_location": {
+        "file": "lib/helper/profileshelper.php",
+        "line": "669-671, 697-698"
+      },
+      "latest_vulnerability": {
+        "file": "lib/helper/profileshelper.php",
+        "line": "669-671, 697-698",
+        "type": "SSRF",
+        "severity": "medium",
+        "description": "Статический метод downloadUrl() в ProfilesHelper отключает проверку TLS двумя путями: 1) Для FTPS-ссылок: CURLOPT_SSL_VERIFYPEER => false и CURLOPT_SSL_VERIFYHOST => 0 (строки 669-671). 2) Для http/https ссылок: те же флаги (строки 697-698). Метод вызывается при актуализации кеша внешнего источника профиля (refreshProfileSource), который запускается как cron-агентом, так и ручным вызовом через API. Настройка прокси берётся из SETTINGS['PROXY'] профиля — значение, задаваемое пользователем. Полный отказ от проверки TLS позволяет перехватывать трафик и модифицировать загружаемые файлы источников импорта. Также присутствует тот же вектор SSRF через пользовательский прокси-сервер (курсор 702-703).",
+        "recommendation": "Убрать принудительное отключение SSL-верификации. Разрешить только безопасные протоколы через CURLOPT_PROTOCOLS.",
+        "fix": "Before:\ncurl_setopt_array($ch, [\n    CURLOPT_FILE => $out,\n    CURLOPT_FOLLOWLOCATION => true,\n    CURLOPT_TIMEOUT => 600,\n    CURLOPT_CONNECTTIMEOUT => 15,\n    CURLOPT_USERAGENT => 'awz.allxls',\n]);\nif (str_starts_with(strtolower($url), 'ftps://')) {\n    curl_setopt($ch, CURLOPT_PROTOCOLS, CURLPROTO_FTPS);\n    curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);\n    curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, 0);\n} else {\n    curl_setopt($ch, CURLOPT_PROTOCOLS, CURLPROTO_FTP);\n}\n\nAfter:\ncurl_setopt_array($ch, [\n    CURLOPT_FILE => $out,\n    CURLOPT_FOLLOWLOCATION => true,\n    CURLOPT_TIMEOUT => 600,\n    CURLOPT_CONNECTTIMEOUT => 15,\n    CURLOPT_USERAGENT => 'awz.allxls',\n    CURLOPT_PROTOCOLS => CURLPROTO_HTTPS | CURLPROTO_FTPS,\n]);",
+        "reviewed": {
+          "oldSeverity": "medium",
+          "newSeverity": "medium",
+          "changed": false,
+          "category": "kept-as-reported",
+          "versionScope": "current",
+          "version": "current",
+          "currentVersionRelevance": "present-in-current-scan",
+          "action": "fix",
+          "confidence": "medium",
+          "rationale": "Severity left unchanged after review; no stronger Bitrix/BUS-specific downgrade condition was identified from the journal text alone."
+        }
+      },
+      "events": [
+        {
+          "run_id": "awz.allxls-1796585392",
+          "event": "detected",
+          "at": "2026-12-06T19:32:30+00:00",
+          "location": {
+            "file": "lib/helper/profileshelper.php",
+            "line": "669-671, 697-698"
+          },
+          "status": "open"
+        }
+      ]
+    },
+    {
+      "journal_finding_id": "JF-00041",
+      "fingerprint": "6ae43905fae1095de51a84dbcd4ea315",
+      "type": "Open Redirect",
+      "severity": "medium",
+      "status": "open",
+      "first_seen_run_id": "awz.allxls-1796585392",
+      "last_seen_run_id": "awz.allxls-1796585392",
+      "resolved_run_id": null,
+      "original_location": {
+        "file": "lib/api/map.php",
+        "line": "38-40"
+      },
+      "current_location": {
+        "file": "lib/api/map.php",
+        "line": "38-40"
+      },
+      "latest_vulnerability": {
+        "file": "lib/api/map.php",
+        "line": "38-40",
+        "type": "Open Redirect",
+        "severity": "medium",
+        "description": "Экшн forward контроллера Map имеет пустые prefilters ('prefilters' => []) и возвращает GET-параметр forward_url напрямую в заголовке Location: header('Location: ...'). processBeforeAction пропускает проверку прав для экшна 'forward'. Требует стандартной аутентификации Bitrix (processBeforeAction родителя), но не валидирует целевой URL. Злоумышленник может сгенерировать ссылку вида ?forward_url=https://evil.com которая перенаправит авторизованного администратора на фишинговый сайт.",
+        "recommendation": "Заменить header('Location: $url') на LocalRedirect(), который автоматически проверяет, что URL начинается с '/' и является локальным. Или явно проверять схему и хост URL перед редиректом.",
+        "fix": "Before:\nheader('Location: ' . $forwardUrl);\ndie();\n\nAfter:\nLocalRedirect($forwardUrl);\ndie();",
+        "reviewed": {
+          "oldSeverity": "low",
+          "newSeverity": "medium",
+          "changed": true,
+          "category": "open-redirect-unclear-source",
+          "versionScope": "current",
+          "version": "current",
+          "currentVersionRelevance": "present-in-current-scan",
+          "action": "validate-source-and-allowlist",
+          "confidence": "low",
+          "rationale": "Left as medium pending confirmation of whether the redirect target is request-controlled or only editable by trusted administrators."
+        }
+      },
+      "events": [
+        {
+          "run_id": "awz.allxls-1796585392",
+          "event": "detected",
+          "at": "2026-12-06T19:32:30+00:00",
+          "location": {
+            "file": "lib/api/map.php",
+            "line": "38-40"
+          },
+          "status": "open"
+        }
+      ]
+    },
+    {
+      "journal_finding_id": "JF-00042",
+      "fingerprint": "8eddbb8f75ad17f73667a3f1935740c1",
+      "type": "Open Redirect",
+      "severity": "medium",
+      "status": "open",
+      "first_seen_run_id": "awz.allxls-1796585392",
+      "last_seen_run_id": "awz.allxls-1796585392",
+      "resolved_run_id": null,
+      "original_location": {
+        "file": "lib/api/profiles.php",
+        "line": "55-57"
+      },
+      "current_location": {
+        "file": "lib/api/profiles.php",
+        "line": "55-57"
+      },
+      "latest_vulnerability": {
+        "file": "lib/api/profiles.php",
+        "line": "55-57",
+        "type": "Open Redirect",
+        "severity": "medium",
+        "description": "Экшн forward контроллера Profiles имеет пустые prefilters ('prefilters' => []) и обрабатывает GET-параметр forward_url через header('Location: ...'). processBeforeAction специально исключает forward из проверок прав доступа (line 125: if ($name === 'forward') return true). Это позволяет любому аутентифицированному пользователю вызывать фишинговые редиректы.",
+        "recommendation": "Заменить header('Location: $url') на LocalRedirect($url) и добавить явную проверку схемы/хоста URL. Или убрать поддержку внешних URL полностью.",
+        "fix": "Before:\nheader('Location: ' . $forwardUrl);\ndie();\n\nAfter:\n$forwardUrl = trim((string)$forwardUrl);\nif ($forwardUrl && strpos($forwardUrl, '//') !== 0 && !preg_match('#^(https?://|//)#i', $forwardUrl)) {\n    header('Location: ' . $forwardUrl);\n} else {\n    LocalRedirect('/bitrix/admin/awz_allxls_profiles_list.php');\n}\ndie();",
+        "reviewed": {
+          "oldSeverity": "low",
+          "newSeverity": "medium",
+          "changed": true,
+          "category": "open-redirect-unclear-source",
+          "versionScope": "current",
+          "version": "current",
+          "currentVersionRelevance": "present-in-current-scan",
+          "action": "validate-source-and-allowlist",
+          "confidence": "low",
+          "rationale": "Left as medium pending confirmation of whether the redirect target is request-controlled or only editable by trusted administrators."
+        }
+      },
+      "events": [
+        {
+          "run_id": "awz.allxls-1796585392",
+          "event": "detected",
+          "at": "2026-12-06T19:32:30+00:00",
+          "location": {
+            "file": "lib/api/profiles.php",
+            "line": "55-57"
+          },
+          "status": "open"
+        }
+      ]
+    },
+    {
+      "journal_finding_id": "JF-00043",
+      "fingerprint": "1a9e76e20a361f7156e687e544958b97",
+      "type": "Open Redirect",
+      "severity": "medium",
+      "status": "open",
+      "first_seen_run_id": "awz.allxls-1796585392",
+      "last_seen_run_id": "awz.allxls-1796585392",
+      "resolved_run_id": null,
+      "original_location": {
+        "file": "lib/api/tech.php",
+        "line": "53-55"
+      },
+      "current_location": {
+        "file": "lib/api/tech.php",
+        "line": "53-55"
+      },
+      "latest_vulnerability": {
+        "file": "lib/api/tech.php",
+        "line": "53-55",
+        "type": "Open Redirect",
+        "severity": "medium",
+        "description": "Экшн forward контроллера Tech имеет пустые prefilters ('prefilters' => []). Обрабатывает GET-параметр forward_url через header('Location: ...'). Не проверяет целевой URL на принадлежность локальному домену. Позволяет фишинговые редиректы для авторизованных операторов модуля.",
+        "recommendation": "Заменить header('Location: $url') на LocalRedirect($url).",
+        "fix": "Before:\n'forward'=>[\n    'prefilters' => []\n]\n// ...\nheader('Location: ' . $forwardUrl);\ndie();\n\nAfter:\n'forward'=>[\n    'prefilters' => [\n        new ActionFilter\\Authentication(),\n    ]\n]\n// ...\nLocalRedirect(ltrim($forwardUrl, '/'));\ndie();",
+        "reviewed": {
+          "oldSeverity": "low",
+          "newSeverity": "medium",
+          "changed": true,
+          "category": "open-redirect-unclear-source",
+          "versionScope": "current",
+          "version": "current",
+          "currentVersionRelevance": "present-in-current-scan",
+          "action": "validate-source-and-allowlist",
+          "confidence": "low",
+          "rationale": "Left as medium pending confirmation of whether the redirect target is request-controlled or only editable by trusted administrators."
+        }
+      },
+      "events": [
+        {
+          "run_id": "awz.allxls-1796585392",
+          "event": "detected",
+          "at": "2026-12-06T19:32:30+00:00",
           "location": {
             "file": "lib/api/tech.php",
             "line": "53-55"

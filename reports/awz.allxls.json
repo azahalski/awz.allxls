@@ -1,118 +1,115 @@
 {
   "success": true,
-  "requestId": "awz.allxls-1796533508",
+  "requestId": "awz.allxls-1796585392",
   "data": {
     "vulnerabilities": [
       {
-        "file": "lib/api/genhook.php",
-        "line": "24-35",
-        "type": "CSRF",
-        "severity": "medium",
-        "description": "Action-методы createAction() и deleteAction() класса Genhook (контроллер awz:allxls.api.genhook) не содержат ActionFilter\\Csrf в prefilters. Имеется только Authentication + CloseSession. Любое state-changing действие без CSRF-токена может быть выполнено с произвольного сайта авторизованным оператором модуля (требуется право isEditSettings). Отправка POST-запроса на /bitrix/ajax/ с действием genhook.create или genhook.delete создаёт или удаляет хуки awz.bxorm без подтверждения намерения пользователя.",
-        "recommendation": "Добавить new ActionFilter\\Csrf() в prefilters для экшенов create и delete в configureActions(). Это стандартный фильтр ядра Bitrix, проверяющий токен сессии перед выполнением действия.",
-        "fix": "Before:\n'create'=>[\n    'prefilters' => [\n        new ActionFilter\\Authentication(),\n        new ActionFilter\\CloseSession(),\n    ]\n],\n'delete'=>[\n    'prefilters' => [\n        new ActionFilter\\Authentication(),\n        new ActionFilter\\CloseSession(),\n    ]\n],\n\nAfter:\n'create'=>[\n    'prefilters' => [\n        new ActionFilter\\Authentication(),\n        new ActionFilter\\HttpMethod([ActionFilter\\HttpMethod::METHOD_POST]),\n        new ActionFilter\\Csrf(),\n        new ActionFilter\\CloseSession(),\n    ]\n],\n'delete'=>[\n    'prefilters' => [\n        new ActionFilter\\Authentication(),\n        new ActionFilter\\HttpMethod([ActionFilter\\HttpMethod::METHOD_POST]),\n        new ActionFilter\\Csrf(),\n        new ActionFilter\\CloseSession(),\n    ]\n],"
-      },
-      {
-        "file": "lib/api/pimport.php",
-        "line": "237-247",
-        "type": "CSRF",
-        "severity": "high",
-        "description": "Экшн importAction() контроллера Pimport (awz:allxls.api.pimport.import) не содержит ActionFilter\\Csrf в prefilters. Имеется только Authentication + CloseSession. Экшн инициирует пошаговый импорт данных из файла в инфоблок/HL-блок — состояние-changing операция. Атакующий, имеющий учётную запись оператора импорта, может заставить другого авторизованного пользователя запустить импорт, изменяя параметры через скрытую форму (id, hitTimeLimit, logErrors). Это может привести к несанкционированной загрузке данных, затратам серверных ресурсов и изменению состояния элементов инфоблока.",
-        "recommendation": "Добавить new ActionFilter\\Csrf() в prefilters экшена import. Также добавить HttpMethod(POST) для ограничения метода запроса.",
-        "fix": "Before:\n'import' => [\n    'prefilters' => [\n        new ActionFilter\\Authentication(),\n        new ActionFilter\\CloseSession(),\n    ]\n]\n\nAfter:\n'import' => [\n    'prefilters' => [\n        new ActionFilter\\Authentication(),\n        new ActionFilter\\HttpMethod([ActionFilter\\HttpMethod::METHOD_POST]),\n        new ActionFilter\\Csrf(),\n        new ActionFilter\\CloseSession(),\n    ]\n]"
-      },
-      {
-        "file": "lib/api/profiles.php",
-        "line": "46-99",
-        "type": "CSRF",
-        "severity": "medium",
-        "description": "Экшны saveAction, cronSaveAction, copyAction и clearHashesAction контроллера Profiles (awz:allxls.api.profiles) не содержат ActionFilter\\Csrf в prefilters. Имеется только Authentication + CloseSession. Эти экшны выполняют state-changing операции: создание/редактирование профиля, копирование профиля, очистку хешей дедупликации и сохранение cron-настроек. Любой авторизованный пользователь с правом редактирования может быть вынужден выполнить эти действия через поддельную форму с любого домена. Копирование чужого профиля или изменение cron-расписания — последствия по уровню привилегий.",
-        "recommendation": "Добавить new ActionFilter\\Csrf() в prefilters для всех state-changing экшенов: save, cronsave, copy, clearhashes. Добавить HttpMethod(POST) для ограничения методов.",
-        "fix": "Before:\n'save'=>[\n    'prefilters' => [\n        new ActionFilter\\Authentication(),\n        new ActionFilter\\CloseSession(),\n    ]\n],\n'forward'=> [\n    'prefilters' => []\n],\n'cronsave'=>[\n    'prefilters' => [\n        new ActionFilter\\Authentication(),\n        new ActionFilter\\CloseSession(),\n    ]\n],\n...\n'copy'=>[\n    'prefilters' => [\n        new ActionFilter\\Authentication(),\n        new ActionFilter\\CloseSession(),\n    ]\n],\n'clearhashes'=>[\n    'prefilters' => [\n        new ActionFilter\\Authentication(),\n        new ActionFilter\\CloseSession(),\n    ]\n]\n\nAfter:\n'save'=>[\n    'prefilters' => [\n        new ActionFilter\\Authentication(),\n        new ActionFilter\\HttpMethod([ActionFilter\\HttpMethod::METHOD_POST]),\n        new ActionFilter\\Csrf(),\n        new ActionFilter\\CloseSession(),\n    ]\n],\n'forward'=> [\n    'prefilters' => []\n],\n'cronsave'=>[\n    'prefilters' => [\n        new ActionFilter\\Authentication(),\n        new ActionFilter\\HttpMethod([ActionFilter\\HttpMethod::METHOD_POST]),\n        new ActionFilter\\Csrf(),\n        new ActionFilter\\CloseSession(),\n    ]\n],\n...\n'copy'=>[\n    'prefilters' => [\n        new ActionFilter\\Authentication(),\n        new ActionFilter\\HttpMethod([ActionFilter\\HttpMethod::METHOD_POST]),\n        new ActionFilter\\Csrf(),\n        new ActionFilter\\CloseSession(),\n    ]\n],\n'clearhashes'=>[\n    'prefilters' => [\n        new ActionFilter\\Authentication(),\n        new ActionFilter\\HttpMethod([ActionFilter\\HttpMethod::METHOD_POST]),\n        new ActionFilter\\Csrf(),\n        new ActionFilter\\CloseSession(),\n    ]\n]"
-      },
-      {
-        "file": "lib/api/pexport.php",
-        "line": "241-269",
-        "type": "CSRF",
-        "severity": "medium",
-        "description": "Экшны exportAction, saveSettingsAction и colsettingsAction контроллера Pexport (awz:allxls.api.pexport) не содержат ActionFilter\\Csrf в prefilters. Имеется только Authentication + CloseSession. exportAction запускает экспорт данных из инфоблока в файл; saveSettingsAction сохраняет настройки листов экспорта в SETTINGS профиля. Это state-changing операции, уязвимые к CSRF-атакам от авторизованных пользователей с правом EXPORT_VIEW/EXPORT_LOAD/EXPORT_EDIT.",
-        "recommendation": "Добавить new ActionFilter\\Csrf() в prefilters для всех state-changing экшенов: export, savesettings, colsettings. Добавить HttpMethod(POST).",
-        "fix": "Before:\n'export' => [\n    'prefilters' => [\n        new \\Bitrix\\Main\\Engine\\ActionFilter\\Authentication(),\n        new \\Bitrix\\Main\\Engine\\ActionFilter\\CloseSession(),\n    ]\n],\n'settings' => [...],\n'savesettings' => [...],\n'colsettings' => [...]\n\nAfter:\n'export' => [\n    'prefilters' => [\n        new \\Bitrix\\Main\\Engine\\ActionFilter\\Authentication(),\n        new \\Bitrix\\Main\\Engine\\ActionFilter\\HttpMethod([\n            \\Bitrix\\Main\\Engine\\ActionFilter\\HttpMethod::METHOD_POST,\n        ]),\n        new \\Bitrix\\Main\\Engine\\ActionFilter\\Csrf(),\n        new \\Bitrix\\Main\\Engine\\ActionFilter\\CloseSession(),\n    ]\n],\n'settings' => [\n    'prefilters' => [\n        new \\Bitrix\\Main\\Engine\\ActionFilter\\Authentication(),\n        new \\Bitrix\\Main\\Engine\\ActionFilter\\CloseSession(),\n    ]\n],\n'savesettings' => [\n    'prefilters' => [\n        new \\Bitrix\\Main\\Engine\\ActionFilter\\Authentication(),\n        new \\Bitrix\\Main\\Engine\\ActionFilter\\HttpMethod([\n            \\Bitrix\\Main\\Engine\\ActionFilter\\HttpMethod::METHOD_POST,\n        ]),\n        new \\Bitrix\\Main\\Engine\\ActionFilter\\Csrf(),\n        new \\Bitrix\\Main\\Engine\\ActionFilter\\CloseSession(),\n    ]\n],\n'colsettings' => [\n    'prefilters' => [\n        new \\Bitrix\\Main\\Engine\\ActionFilter\\Authentication(),\n        new \\Bitrix\\Main\\Engine\\ActionFilter\\HttpMethod([\n            \\Bitrix\\Main\\Engine\\ActionFilter\\HttpMethod::METHOD_POST,\n        ]),\n        new \\Bitrix\\Main\\Engine\\ActionFilter\\Csrf(),\n        new \\Bitrix\\Main\\Engine\\ActionFilter\\CloseSession(),\n    ]\n]"
-      },
-      {
         "file": "lib/api/tech.php",
-        "line": "38-59",
+        "line": "41-46",
         "type": "CSRF",
-        "severity": "high",
-        "description": "Экшн uploadAction контроллера Tech (awz:allxls.api.tech.upload) не содержит ActionFilter\\Csrf в prefilters. Имеется только Authentication + CloseSession. Экшн принимает загрузку файла multipart или скачивание по URL с последующим сохранением в директорию /upload/awz.allxls/import/. Без CSRF токена злоумышленник может заставить авторизованного пользователя загрузить произвольный файл на сервер. Несмотря на проверку расширения (csv/xlsx/xls/gz), это может быть использовано для загрузки вредоносных файлов-источников импорта, переполнения дискового пространства или обхода бизнес-логики модуля.",
-        "recommendation": "Добавить new ActionFilter\\Csrf() и HttpMethod(POST) в prefilters экшена upload.",
-        "fix": "Before:\n'upload'=>[\n    'prefilters' => [\n        new ActionFilter\\Authentication(),\n        new ActionFilter\\CloseSession(),\n    ]\n],\n'iblocks'=>[\n    'prefilters' => [\n        new ActionFilter\\Authentication(),\n        new ActionFilter\\CloseSession(),\n    ]\n],\n'forward'=> [\n    'prefilters' => []\n]\n\nAfter:\n'upload'=>[\n    'prefilters' => [\n        new ActionFilter\\Authentication(),\n        new ActionFilter\\HttpMethod([ActionFilter\\HttpMethod::METHOD_POST]),\n        new ActionFilter\\Csrf(),\n        new ActionFilter\\CloseSession(),\n    ]\n],\n'iblocks'=>[\n    'prefilters' => [\n        new ActionFilter\\Authentication(),\n        new ActionFilter\\CloseSession(),\n    ]\n],\n'forward'=> [\n    'prefilters' => []\n]"
+        "severity": "medium",
+        "description": "Экшн uploadAction контроллера Tech (awz:allxls.api.tech.upload) не содержит ActionFilter\\Csrf в prefilters. Имеется только Authentication + CloseSession. Экшн инициирует загрузку файла на сервер (multipart или скачивание по URL с сохранением в /upload/awz.allxls/import/) — state-changing операция. Атакующий, имеющий учётную запись оператора с правами на загрузку файлов модуля, может заставить другого авторизованного пользователя инициировать загрузку файла на сервер через поддельную форму, что приводит к несанкционированному заполнению дискового пространства и потенциальной записи вредоносных источников импорта.",
+        "recommendation": "Добавить new ActionFilter\\Csrf() и HttpMethod(POST) в prefilters экшена 'upload'.",
+        "fix": "Before:\n'upload'=>[\n    'prefilters' => [\n        new ActionFilter\\Authentication(),\n        new ActionFilter\\CloseSession(),\n    ]\n],\n\nAfter:\n'upload'=>[\n    'prefilters' => [\n        new ActionFilter\\Authentication(),\n        new ActionFilter\\HttpMethod([ActionFilter\\HttpMethod::METHOD_POST]),\n        new ActionFilter\\Csrf(),\n        new ActionFilter\\CloseSession(),\n    ]\n],"
       },
       {
         "file": "lib/api/tech.php",
         "line": "252-253",
         "type": "SSRF",
         "severity": "medium",
-        "description": "Метод downloadUrl() полностью отключает проверку TLS (CURLOPT_SSL_VERIFYPEER => false, CURLOPT_SSL_VERIFYHOST => 0) при скачивании файлов по http/https. Это делает уязвимым man-in-the-middle атаку: если атакующий находится в сетевом положении (компрометация DNS, MITM на Wi-Fi, compromised proxy), он может подменить содержимое загружаемого файла. Экшн uploadAction позволяет указать внешнюю ссылку (url параметр), прокси и папку назначения. При загрузке файла по http:// (без принудительного редиректа на https) атака тривиальна. В сочетании с тем, что загруженный файл сохраняется в web-accessible /upload/awz.allxls/, возможно последующее использование загруженного файла как источника импорта.",
-        "recommendation": "Убрать CURLOPT_SSL_VERIFYPEER => false и CURLOPT_SSL_VERIFYHOST => 0 для http/https ссылок. Разрешить только https схемы (добавить проверку preg_match('#^https://#i', $url)). Прокси должен использовать собственные сертификаты, если нужен MITM.\n\nAfter:\ncurl_setopt_array($ch, [\n    CURLOPT_FILE => $out,\n    CURLOPT_FOLLOWLOCATION => true,\n    CURLOPT_MAXREDIRS => 5,\n    CURLOPT_TIMEOUT => 300,\n    CURLOPT_CONNECTTIMEOUT => 15,\n    // CURLOPT_SSL_VERIFYPEER и CURLOPT_SSL_VERIFYHOST оставлены по умолчанию (true / 2)\n    CURLOPT_USERAGENT => 'awz.allxls',\n]);",
-        "fix": "Before:\ncurl_setopt_array($ch, [\n    CURLOPT_FILE => $out,\n    CURLOPT_FOLLOWLOCATION => true,\n    CURLOPT_MAXREDIRS => 5,\n    CURLOPT_TIMEOUT => 300,\n    CURLOPT_CONNECTTIMEOUT => 15,\n    CURLOPT_SSL_VERIFYPEER => false,\n    CURLOPT_SSL_VERIFYHOST => 0,\n    CURLOPT_USERAGENT => 'awz.allxls',\n]);\n\nAfter:\ncurl_setopt_array($ch, [\n    CURLOPT_FILE => $out,\n    CURLOPT_FOLLOWLOCATION => true,\n    CURLOPT_MAXREDIRS => 5,\n    CURLOPT_TIMEOUT => 300,\n    CURLOPT_CONNECTTIMEOUT => 15,\n    // SSL-верификация по умолчанию: true / 2 (включена)\n    CURLOPT_PROTOCOLS => CURLPROTO_HTTPS | CURLPROTO_FTPS,\n    CURLOPT_USERAGENT => 'awz.allxls',\n]);"
+        "description": "Метод downloadUrl() полностью отключает проверку TLS (CURLOPT_SSL_VERIFYPEER => false, CURLOPT_SSL_VERIFYHOST => 0) при скачивании файлов по http/https из внешнего источника. Позволяет man-in-the-middle атаку: компрометация DNS или сети позволяет подменить загружаемый файл. Экшн uploadAction принимает параметр url от аутентифицированного пользователя, а загруженный файл сохраняется в web-accessible /upload/awz.allxls/. Также отсутствует фильтрация протоколов (CURLPROTO_). При наличии прокси из настроек профиля (SETTINGS['PROXY']) пользователь может указать произвольный прокси-сервер для направленного запроса на internal-ресурсы.",
+        "recommendation": "Убрать принудительное отключение SSL-верификации. Добавить разрешённые протоколы через CURLOPT_PROTOCOLS. Использовать строгую HTTPS-only схему для исходящих соединений.",
+        "fix": "Before:\ncurl_setopt_array($ch, [\n    CURLOPT_FILE => $out,\n    CURLOPT_FOLLOWLOCATION => true,\n    CURLOPT_MAXREDIRS => 5,\n    CURLOPT_TIMEOUT => 300,\n    CURLOPT_CONNECTTIMEOUT => 15,\n    CURLOPT_SSL_VERIFYPEER => false,\n    CURLOPT_SSL_VERIFYHOST => 0,\n    CURLOPT_USERAGENT => 'awz.allxls',\n]);\n\nAfter:\ncurl_setopt_array($ch, [\n    CURLOPT_FILE => $out,\n    CURLOPT_FOLLOWLOCATION => true,\n    CURLOPT_MAXREDIRS => 5,\n    CURLOPT_TIMEOUT => 300,\n    CURLOPT_CONNECTTIMEOUT => 15,\n    CURLOPT_PROTOCOLS => CURLPROTO_HTTPS | CURLPROTO_FTPS,\n    // SSL-верификация по умолчанию включена — не переопределять\n    CURLOPT_USERAGENT => 'awz.allxls',\n]);"
+      },
+      {
+        "file": "lib/api/pimport.php",
+        "line": "237-246",
+        "type": "CSRF",
+        "severity": "high",
+        "description": "Экшн importAction контроллера Pimport (awz:allxls.api.pimport.import) не содержит ActionFilter\\Csrf в prefilters. Имеются только Authentication + CloseSession. Процесс Before Action требует прав ACTION_IMPORT_LOAD или ACTION_IMPORT_EDIT. Экшн инициирует пошаговый импорт данных из файла в инфоблок/HL-блок — критическая state-changing операция. Без CSRF-токена злоумышленник может заставить авторизованного оператора запустить импорт с заданными параметрами (id, hitTimeLimit, logErrors), что приводит к несанкционированной обработке данных, затратам серверных ресурсов и изменению состояния элементов инфоблока. В отличие от типичной CSRF, здесь требуется конкретная роль LOAD/EDIT оператора модуля, что повышает ценность атаки.",
+        "recommendation": "Добавить new ActionFilter\\Csrf() и HttpMethod(POST) в prefilters экшена 'import'.",
+        "fix": "Before:\n'import' => [\n    'prefilters' => [\n        new ActionFilter\\Authentication(),\n        new ActionFilter\\CloseSession(),\n    ]\n]\n\nAfter:\n'import' => [\n    'prefilters' => [\n        new ActionFilter\\Authentication(),\n        new ActionFilter\\HttpMethod([ActionFilter\\HttpMethod::METHOD_POST]),\n        new ActionFilter\\Csrf(),\n        new ActionFilter\\CloseSession(),\n    ]\n]"
+      },
+      {
+        "file": "lib/api/genhook.php",
+        "line": "24-35",
+        "type": "CSRF",
+        "severity": "medium",
+        "description": "Экшны createAction() и deleteAction() контроллера Genhook (awz:allxls.api.genhook) не содержат ActionFilter\\Csrf в prefilters. Имеется только Authentication + CloseSession. Эти экшны вызывают AccessController::isEditSettings() — требуется право редактирования настроек модуля. Любое state-changing действие без CSRF-токена может быть выполнено с произвольного сайта авторизованным оператором. Отправка POST-запроса на genhook.create генерирует хуки ORM в awz.bxorm, а genhook.delete — удаляет их, что нарушает стабильность работы системы.",
+        "recommendation": "Добавить new ActionFilter\\Csrf() и HttpMethod(POST) в prefilters для экшенов create и delete.",
+        "fix": "Before:\n'create'=>[\n    'prefilters' => [\n        new ActionFilter\\Authentication(),\n        new ActionFilter\\CloseSession(),\n    ]\n],\n'delete'=>[\n    'prefilters' => [\n        new ActionFilter\\Authentication(),\n        new ActionFilter\\CloseSession(),\n    ]\n],\n\nAfter:\n'create'=>[\n    'prefilters' => [\n        new ActionFilter\\Authentication(),\n        new ActionFilter\\HttpMethod([ActionFilter\\HttpMethod::METHOD_POST]),\n        new ActionFilter\\Csrf(),\n        new ActionFilter\\CloseSession(),\n    ]\n],\n'delete'=>[\n    'prefilters' => [\n        new ActionFilter\\Authentication(),\n        new ActionFilter\\HttpMethod([ActionFilter\\HttpMethod::METHOD_POST]),\n        new ActionFilter\\Csrf(),\n        new ActionFilter\\CloseSession(),\n    ]\n]"
+      },
+      {
+        "file": "lib/api/profiles.php",
+        "line": "46-99",
+        "type": "CSRF",
+        "severity": "medium",
+        "description": "Экшны saveAction, cronSaveAction, copyAction и clearHashesAction контроллера Profiles (awz:allxls.api.profiles) не содержат ActionFilter\\Csrf в prefilters. Имеется только Authentication + CloseSession. processBeforeAction проверяет права ACTION_IMPORT_VIEW/EXPORT_VIEW для чтения и ACTION_IMPORT_ADD/EDIT/EXPORT_ADD/EDIT для изменения по типу профиля. Эти экшны выполняют state-changing операции: создание/редактирование профиля копирование профиля, очистка хешей дедупликации и сохранение cron-настроек. Любой авторизованный оператор может быть вынужден выполнить эти действия через поддельную форму с любого домена.",
+        "recommendation": "Добавить new ActionFilter\\Csrf() и HttpMethod(POST) в prefilters для всех state-changing экшенов: save, cronsave, copy, clearhashes.",
+        "fix": "Before:\n'save'=>[\n    'prefilters' => [\n        new ActionFilter\\Authentication(),\n        new ActionFilter\\CloseSession(),\n    ]\n],\n'cronsave'=>[\n    'prefilters' => [\n        new ActionFilter\\Authentication(),\n        new ActionFilter\\CloseSession(),\n    ]\n],\n'copy'=>[\n    'prefilters' => [\n        new ActionFilter\\Authentication(),\n        new ActionFilter\\CloseSession(),\n    ]\n],\n'clearhashes'=>[\n    'prefilters' => [\n        new ActionFilter\\Authentication(),\n        new ActionFilter\\CloseSession(),\n    ]\n]\n\nAfter:\n'save'=>[\n    'prefilters' => [\n        new ActionFilter\\Authentication(),\n        new ActionFilter\\HttpMethod([ActionFilter\\HttpMethod::METHOD_POST]),\n        new ActionFilter\\Csrf(),\n        new ActionFilter\\CloseSession(),\n    ]\n],\n'cronsave'=>[\n    'prefilters' => [\n        new ActionFilter\\Authentication(),\n        new ActionFilter\\HttpMethod([ActionFilter\\HttpMethod::METHOD_POST]),\n        new ActionFilter\\Csrf(),\n        new ActionFilter\\CloseSession(),\n    ]\n],\n'copy'=>[\n    'prefilters' => [\n        new ActionFilter\\Authentication(),\n        new ActionFilter\\HttpMethod([ActionFilter\\HttpMethod::METHOD_POST]),\n        new ActionFilter\\Csrf(),\n        new ActionFilter\\CloseSession(),\n    ]\n],\n'clearhashes'=>[\n    'prefilters' => [\n        new ActionFilter\\Authentication(),\n        new ActionFilter\\HttpMethod([ActionFilter\\HttpMethod::METHOD_POST]),\n        new ActionFilter\\Csrf(),\n        new ActionFilter\\CloseSession(),\n    ]\n]"
+      },
+      {
+        "file": "lib/api/pexport.php",
+        "line": "241-268",
+        "type": "CSRF",
+        "severity": "medium",
+        "description": "Экшны exportAction, saveSettingsAction и colsettingsAction контроллера Pexport (awz:allxls.api.pexport) не содержат ActionFilter\\Csrf в prefilters. Имеются только Authentication + CloseSession. ProcessBeforeAction требует ACTION_EXPORT_VIEW, EXPORT_LOAD или EXPORT_EDIT. exportAction запускает экспорт данных из инфоблока в файл; saveSettingsAction сохраняет настройки листов экспорта; colsettingsAction изменяет настройки колонок. Все это state-changing операции, уязвимые к CSRF от авторизованных пользователей с соответствующими правами.",
+        "recommendation": "Добавить new ActionFilter\\Csrf() и HttpMethod(POST) в prefilters для всех state-changing экшенов: export, savesettings, colsettings.",
+        "fix": "Before:\n'export' => [\n    'prefilters' => [\n        new \\Bitrix\\Main\\Engine\\ActionFilter\\Authentication(),\n        new \\Bitrix\\Main\\Engine\\ActionFilter\\CloseSession(),\n    ]\n],\n'savesettings' => [\n    'prefilters' => [\n        new \\Bitrix\\Main\\Engine\\ActionFilter\\Authentication(),\n        new \\Bitrix\\Main\\Engine\\ActionFilter\\CloseSession(),\n    ]\n],\n'colsettings' => [\n    'prefilters' => [\n        new \\Bitrix\\Main\\Engine\\ActionFilter\\Authentication(),\n        new \\Bitrix\\Main\\Engine\\ActionFilter\\CloseSession(),\n    ]\n]\n\nAfter:\n'export' => [\n    'prefilters' => [\n        new \\Bitrix\\Main\\Engine\\ActionFilter\\Authentication(),\n        new \\Bitrix\\Main\\Engine\\ActionFilter\\HttpMethod([\n            \\Bitrix\\Main\\Engine\\ActionFilter\\HttpMethod::METHOD_POST,\n        ]),\n        new \\Bitrix\\Main\\Engine\\ActionFilter\\Csrf(),\n        new \\Bitrix\\Main\\Engine\\ActionFilter\\CloseSession(),\n    ]\n],\n'savesettings' => [\n    'prefilters' => [\n        new \\Bitrix\\Main\\Engine\\ActionFilter\\Authentication(),\n        new \\Bitrix\\Main\\Engine\\ActionFilter\\HttpMethod([\n            \\Bitrix\\Main\\Engine\\ActionFilter\\HttpMethod::METHOD_POST,\n        ]),\n        new \\Bitrix\\Main\\Engine\\ActionFilter\\Csrf(),\n        new \\Bitrix\\Main\\Engine\\ActionFilter\\CloseSession(),\n    ]\n],\n'colsettings' => [\n    'prefilters' => [\n        new \\Bitrix\\Main\\Engine\\ActionFilter\\Authentication(),\n        new \\Bitrix\\Main\\Engine\\ActionFilter\\HttpMethod([\n            \\Bitrix\\Main\\Engine\\ActionFilter\\HttpMethod::METHOD_POST,\n        ]),\n        new \\Bitrix\\Main\\Engine\\ActionFilter\\Csrf(),\n        new \\Bitrix\\Main\\Engine\\ActionFilter\\CloseSession(),\n    ]\n]"
       },
       {
         "file": "lib/helper/profileshelper.php",
         "line": "669-671, 697-698",
         "type": "SSRF",
         "severity": "medium",
-        "description": "Статический метод downloadUrl() в ProfilesHelper отключает проверку TLS двумя путями: 1) Для FTPS-ссылок: CURLOPT_SSL_VERIFYPEER => false и CURLOPT_SSL_VERIFYHOST => 0. 2) Для http/https ссылок: те же флаги (строки 697-698). Метод вызывается при актуализации кеша внешнего источника профиля (refreshProfileSource), который может инициироваться как cron-агентом, так и ручным запуском через API. Настройка прокси берётся из SETTINGS['PROXY'] профиля — значение, задаваемое пользователем при создании профиля. Полный отказ от проверки TLS позволяет перехватывать трафик и модифицировать загружаемые файлы источников импорта.",
-        "recommendation": "Убрать принудительное отключение SSL-верификации для http/https (строки 697-698). Для FTPS оставить, но заменить на корректные опции: CURLFTPSSL_ALL вместо отключения проверки. Использовать allowlist протоколов через CURLOPT_PROTOCOLS.\n\nAfter:\ncurl_setopt($ch, CURLOPT_PROTOCOLS, CURLPROTO_HTTPS);\n// убрать: CURLOPT_SSL_VERIFYPEER => false;\n// убрать: CURLOPT_SSL_VERIFYHOST => 0;",
-        "fix": "Before:\ncurl_setopt_array($ch, [\n    CURLOPT_FILE => $out,\n    CURLOPT_FOLLOWLOCATION => true,\n    CURLOPT_TIMEOUT => 600,\n    CURLOPT_CONNECTTIMEOUT => 15,\n    CURLOPT_USERAGENT => 'awz.allxls',\n]);\nif (str_starts_with(strtolower($url), 'ftps://')) {\n    curl_setopt($ch, CURLOPT_PROTOCOLS, CURLPROTO_FTPS);\n    curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);\n    curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, 0);\n} else {\n    curl_setopt($ch, CURLOPT_PROTOCOLS, CURLPROTO_FTP);\n}\n\nAfter:\ncurl_setopt_array($ch, [\n    CURLOPT_FILE => $out,\n    CURLOPT_FOLLOWLOCATION => true,\n    CURLOPT_TIMEOUT => 600,\n    CURLOPT_CONNECTTIMEOUT => 15,\n    CURLOPT_USERAGENT => 'awz.allxls',\n    // Разрешить только безопасные протоколы\n    CURLOPT_PROTOCOLS => CURLPROTO_HTTPS | CURLPROTO_FTPS,\n    // SSL-верификация по умолчанию включена — не переопределять\n]);"
+        "description": "Статический метод downloadUrl() в ProfilesHelper отключает проверку TLS двумя путями: 1) Для FTPS-ссылок: CURLOPT_SSL_VERIFYPEER => false и CURLOPT_SSL_VERIFYHOST => 0 (строки 669-671). 2) Для http/https ссылок: те же флаги (строки 697-698). Метод вызывается при актуализации кеша внешнего источника профиля (refreshProfileSource), который запускается как cron-агентом, так и ручным вызовом через API. Настройка прокси берётся из SETTINGS['PROXY'] профиля — значение, задаваемое пользователем. Полный отказ от проверки TLS позволяет перехватывать трафик и модифицировать загружаемые файлы источников импорта. Также присутствует тот же вектор SSRF через пользовательский прокси-сервер (курсор 702-703).",
+        "recommendation": "Убрать принудительное отключение SSL-верификации. Разрешить только безопасные протоколы через CURLOPT_PROTOCOLS.",
+        "fix": "Before:\ncurl_setopt_array($ch, [\n    CURLOPT_FILE => $out,\n    CURLOPT_FOLLOWLOCATION => true,\n    CURLOPT_TIMEOUT => 600,\n    CURLOPT_CONNECTTIMEOUT => 15,\n    CURLOPT_USERAGENT => 'awz.allxls',\n]);\nif (str_starts_with(strtolower($url), 'ftps://')) {\n    curl_setopt($ch, CURLOPT_PROTOCOLS, CURLPROTO_FTPS);\n    curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);\n    curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, 0);\n} else {\n    curl_setopt($ch, CURLOPT_PROTOCOLS, CURLPROTO_FTP);\n}\n\nAfter:\ncurl_setopt_array($ch, [\n    CURLOPT_FILE => $out,\n    CURLOPT_FOLLOWLOCATION => true,\n    CURLOPT_TIMEOUT => 600,\n    CURLOPT_CONNECTTIMEOUT => 15,\n    CURLOPT_USERAGENT => 'awz.allxls',\n    CURLOPT_PROTOCOLS => CURLPROTO_HTTPS | CURLPROTO_FTPS,\n]);"
       },
       {
         "file": "lib/api/map.php",
         "line": "38-40",
         "type": "Open Redirect",
         "severity": "low",
-        "description": "Экшн forward контроллера Map имеет пустые prefilters ('prefilters' => []). Экшн возвращает значение GET-параметра forward_url напрямую в заголовке Location: header('Location: ...'). Требует аутентификации (Authentication добавляется дефолтным процессBeforeAction родителя для экшенов без конфигурации), но не проверяет целевой URL. Злоумышленник может сгенерировать ссылку вида ?forward_url=https://evil.com которая перенаправит авторизованного администратора после входа на фишинговый сайт.",
+        "description": "Экшн forward контроллера Map имеет пустые prefilters ('prefilters' => []) и возвращает GET-параметр forward_url напрямую в заголовке Location: header('Location: ...'). processBeforeAction пропускает проверку прав для экшна 'forward'. Требует стандартной аутентификации Bitrix (processBeforeAction родителя), но не валидирует целевой URL. Злоумышленник может сгенерировать ссылку вида ?forward_url=https://evil.com которая перенаправит авторизованного администратора на фишинговый сайт.",
         "recommendation": "Заменить header('Location: $url') на LocalRedirect(), который автоматически проверяет, что URL начинается с '/' и является локальным. Или явно проверять схему и хост URL перед редиректом.",
-        "fix": "Before:\nif ($forwardUrl && !preg_match('#^/#', $forwardUrl)) {\n    header('Location: ' . $forwardUrl);\n    die();\n}\n\nAfter:\nif ($forwardUrl) {\n    LocalRedirect($forwardUrl);\n    die();\n}"
+        "fix": "Before:\nheader('Location: ' . $forwardUrl);\ndie();\n\nAfter:\nLocalRedirect($forwardUrl);\ndie();"
       },
       {
         "file": "lib/api/profiles.php",
         "line": "55-57",
         "type": "Open Redirect",
         "severity": "low",
-        "description": "Экшн forward контроллера Profiles имеет пустые prefilters ('prefilters' => []) и возвращает GET-параметр forward_url напрямую через header('Location: ...'). Требует аутентификации, но не проверяет целевой URL. Позволяет фишинговые редиректы для авторизованных операторов модуля.",
-        "recommendation": "Заменить header('Location: $url') на LocalRedirect($url), который обеспечивает валидацию URL (должен начинаться с '/', не protocol-relative).",
-        "fix": "Before:\nif ($forwardUrl && !preg_match('#^/#', $forwardUrl)) {\n    header('Location: ' . $forwardUrl);\n    die();\n}\n\nAfter:\nif ($forwardUrl) {\n    LocalRedirect($forwardUrl);\n    die();\n}"
+        "description": "Экшн forward контроллера Profiles имеет пустые prefilters ('prefilters' => []) и обрабатывает GET-параметр forward_url через header('Location: ...'). processBeforeAction специально исключает forward из проверок прав доступа (line 125: if ($name === 'forward') return true). Это позволяет любому аутентифицированному пользователю вызывать фишинговые редиректы.",
+        "recommendation": "Заменить header('Location: $url') на LocalRedirect($url) и добавить явную проверку схемы/хоста URL. Или убрать поддержку внешних URL полностью.",
+        "fix": "Before:\nheader('Location: ' . $forwardUrl);\ndie();\n\nAfter:\n$forwardUrl = trim((string)$forwardUrl);\nif ($forwardUrl && strpos($forwardUrl, '//') !== 0 && !preg_match('#^(https?://|//)#i', $forwardUrl)) {\n    header('Location: ' . $forwardUrl);\n} else {\n    LocalRedirect('/bitrix/admin/awz_allxls_profiles_list.php');\n}\ndie();"
       },
       {
         "file": "lib/api/tech.php",
         "line": "53-55",
         "type": "Open Redirect",
         "severity": "low",
-        "description": "Экшн forward контроллера Tech имеет пустые prefilters ('prefilters' => []) и возвращает GET-параметр forward_url через header('Location: ...'). Требует аутентификации, но не проверяет целевой URL.",
+        "description": "Экшн forward контроллера Tech имеет пустые prefilters ('prefilters' => []). Обрабатывает GET-параметр forward_url через header('Location: ...'). Не проверяет целевой URL на принадлежность локальному домену. Позволяет фишинговые редиректы для авторизованных операторов модуля.",
         "recommendation": "Заменить header('Location: $url') на LocalRedirect($url).",
-        "fix": "Before:\nif ($forwardUrl && !preg_match('#^/#', $forwardUrl)) {\n    header('Location: ' . $forwardUrl);\n    die();\n}\n\nAfter:\nif ($forwardUrl) {\n    LocalRedirect($forwardUrl);\n    die();\n}"
+        "fix": "Before:\n'forward'=>[\n    'prefilters' => []\n]\n// ...\nheader('Location: ' . $forwardUrl);\ndie();\n\nAfter:\n'forward'=>[\n    'prefilters' => [\n        new ActionFilter\\Authentication(),\n    ]\n]\n// ...\nLocalRedirect(ltrim($forwardUrl, '/'));\ndie();"
       }
     ],
-    "summary": "Обнаружено 10 уязвимостей в 8 файлах при анализе 175 файлов модуля. Максимальная severity: high. Найдено 2 CSRF средней критичности (critical), 2 CSRF высокой критичности (import, upload), 2 SSRF с отключённым TLS (tech.php downloadUrl, profileshelper.php downloadUrl), 3 Open Redirect (map.php forward, profiles.php forward, tech.php forward) и 1 CSRF среднего уровня (genhook.php). Большинство контроллеров Engine\\Controller используют Authentication, но ни один state-changing экшн не включает ActionFilter\\Csrf. Ссылки на eval (maprules.php:665) НЕ являются уязвимостью — входное выражение фильтруется whitelist-регулярным выражением /^[0-9\\s\\+\\-\\*\\/\\(\\)\\.]+$/. Все unserialize вызовы защищены ['allowed_classes' => false]. Паттерн include $var встречается только в include.php (autoload) и admin wrappers (require_once фиксированных файлов).",
+    "summary": "Обнаружено 10 уязвимостей в 8 файлах при анализе 175 файлов модуля. Максимальная severity: high. Найдено: 6 CSRF-уязвимости (auth-required: tech.php upload, genhook.php create/delete, profiles.php save/cronSave/copy/clearhashes, pexport.php export/saveSettings/colsettings) — severity: medium; 1 CSRF высокой критичности (pimport.php import — запуск дорогостоящей import-операции без токена) — severity: high; 2 SSRF/MITM с отключённой TLS-верификацией (tech.php downloadUrl, profileshelper.php downloadUrl) — severity: medium; 3 Open Redirect (map.php forward, profiles.php forward, tech.php forward) — severity: low. Все находки идентичны результатам скана версии 1.1.0: исправлений не производилось. eval в lib/maprules.php:665 НЕ является уязвимостью — входное выражение фильтруется whitelist-регулярным выражением /^[0-9\\s\\+\\-\\*\\/\\(\\)\\.]+$/, допускающим только безопасные символы арифметики. Все unserialize вызовы защищены ['allowed_classes' => false]. CSRF в install/components/allxls.config.permissions/ajax.php корректно настроен (использует ActionFilter\\Csrf). Паттерн include.php autoload — безопасен (require_once фиксированного автозагрузчика).",
     "scannedFiles": 175,
     "riskLevel": "high",
     "auditedFiles": [
-      "lib/api/genhook.php",
-      "lib/api/map.php",
-      "lib/api/pexport.php",
-      "lib/api/pimport.php",
-      "lib/api/profiles.php",
       "lib/api/tech.php",
-      "lib/api/chain/stats.php",
-      "lib/api/pimport/stats.php",
-      "install/components/allxls.config.permissions/ajax.php",
-      "lib/maprules.php",
+      "lib/api/pimport.php",
+      "lib/api/genhook.php",
+      "lib/api/profiles.php",
+      "lib/api/pexport.php",
+      "lib/api/map.php",
       "lib/helper/profileshelper.php",
-      "admin/profiles_edit.php",
-      "admin/history_list.php",
-      "lib/services/history.php",
-      "include.php"
+      "lib/maprules.php",
+      "install/components/allxls.config.permissions/ajax.php",
+      "lib/cron/runner.php",
+      "lib/api/chain/stats.php",
+      "lib/api/pimport/stats.php"
     ]
   }
 }
