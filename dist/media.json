@@ -1,0 +1,173 @@
+{
+ "ico-no-dev": {
+  "url": "https://zahalski.dev/upload/awz.load.ai/4pnzhtmv18.png",
+  "bytes": 22440,
+  "sha256": "f33eb81d766fd3d38658b5500f68989603ab7598f9fb6c114fc39b9f803a42df",
+  "w": 270,
+  "h": 270,
+  "mime": "image/png",
+  "file": "ico-no-dev.png"
+ },
+ "spacer": {
+  "url": "https://zahalski.dev/upload/awz.load.ai/4zhdkguvu3.png",
+  "bytes": 71,
+  "sha256": "9058a5a9be40d9aac111e1f43126aec5d6e8c5d1a9ee69ce5976a87233b9a3b0",
+  "w": 10,
+  "h": 10,
+  "mime": "image/png",
+  "file": "spacer.png"
+ },
+ "spacer-wide": {
+  "url": "https://zahalski.dev/upload/awz.load.ai/5bgfxic7b1.png",
+  "bytes": 86,
+  "sha256": "7364eedc2219e6ffb13b405634797d7fb15d665b500243062bff5038a7a5e6a9",
+  "w": 150,
+  "h": 10,
+  "mime": "image/png",
+  "file": "spacer-wide.png"
+ },
+ "ico-step-mode": {
+  "url": "https://zahalski.dev/upload/awz.load.ai/8embxprsdb.png",
+  "bytes": 18551,
+  "sha256": "dbb7395d43135a3ab55882dda5363ad45afd2309b317aefc5e3aad9fe633fff1",
+  "w": 270,
+  "h": 270,
+  "mime": "image/png",
+  "file": "ico-step-mode.png"
+ },
+ "ico-history": {
+  "url": "https://zahalski.dev/upload/awz.load.ai/9mdljctue6.png",
+  "bytes": 19395,
+  "sha256": "a14af4f141f1657b1215fc83c59a7e0bc81db446dbe123f848a0ef3dbe0302a6",
+  "w": 270,
+  "h": 270,
+  "mime": "image/png",
+  "file": "ico-history.png"
+ },
+ "ico-mapping": {
+  "url": "https://zahalski.dev/upload/awz.load.ai/annzau80ud.png",
+  "bytes": 26560,
+  "sha256": "2017dfc4fda18793445b206a76058c29594c11b59fd40fc98f3659715a170c55",
+  "w": 270,
+  "h": 270,
+  "mime": "image/png",
+  "file": "ico-mapping.png"
+ },
+ "ico-import-export": {
+  "url": "https://zahalski.dev/upload/awz.load.ai/fkhr6dq4yh.png",
+  "bytes": 19180,
+  "sha256": "b71a4a783003541d1da47b4c0953cda9f4b289006706237f5013e3e9af3727e5",
+  "w": 270,
+  "h": 270,
+  "mime": "image/png",
+  "file": "ico-import-export.png"
+ },
+ "ico-fresh-data": {
+  "url": "https://zahalski.dev/upload/awz.load.ai/hxhhzw22jb.png",
+  "bytes": 22509,
+  "sha256": "1e7abd5d35f835d6b60bc874e0cb1cdd5f366ebfef7dcbf031f420ac6b50c168",
+  "w": 270,
+  "h": 270,
+  "mime": "image/png",
+  "file": "ico-fresh-data.png"
+ },
+ "ico-rules": {
+  "url": "https://zahalski.dev/upload/awz.load.ai/ierih45i2x.png",
+  "bytes": 20198,
+  "sha256": "83285934125793924a7eddd9ee621a1eab6caa9d096a8d5515cc22f98a321a2e",
+  "w": 270,
+  "h": 270,
+  "mime": "image/png",
+  "file": "ico-rules.png"
+ },
+ "ico-source": {
+  "url": "https://zahalski.dev/upload/awz.load.ai/jhuuvdo7z4.png",
+  "bytes": 21434,
+  "sha256": "8fa689b8df1a284dc70c412022de87b44df469c6def38810a4e0c23dd759e83e",
+  "w": 270,
+  "h": 270,
+  "mime": "image/png",
+  "file": "ico-source.png"
+ },
+ "yellow-line": {
+  "url": "https://zahalski.dev/upload/awz.load.ai/lv1iyow5dj.png",
+  "bytes": 114,
+  "sha256": "3508aaa9fe4b87491422105c6a9ea59a5503b0a8d1d8d68c0a245a5b4a6c5ea7",
+  "w": 225,
+  "h": 9,
+  "mime": "image/png",
+  "file": "yellow-line.png"
+ },
+ "ico-schedule": {
+  "url": "https://zahalski.dev/upload/awz.load.ai/pbihf7axfa.png",
+  "bytes": 33025,
+  "sha256": "187a8d81b60e5f681eebf8b9093c77ea6707875f9ee0d579cb333ea4efc0cf94",
+  "w": 270,
+  "h": 270,
+  "mime": "image/png",
+  "file": "ico-schedule.png"
+ },
+ "ico-ai-agent": {
+  "url": "https://zahalski.dev/upload/awz.load.ai/rdij24icnp.png",
+  "bytes": 27840,
+  "sha256": "2809b9a031c6702cbbbed330cbeee56c3c8e90163e95337139d6493ebb782924",
+  "w": 270,
+  "h": 270,
+  "mime": "image/png",
+  "file": "ico-ai-agent.png"
+ },
+ "ico-formats": {
+  "url": "https://zahalski.dev/upload/awz.load.ai/yxjc6rau1o.png",
+  "bytes": 22215,
+  "sha256": "bb14168857318009fff3b381d2ad0ff9bd26727140434765da9b2a9a547aa29d",
+  "w": 270,
+  "h": 270,
+  "mime": "image/png",
+  "file": "ico-formats.png"
+ },
+ "shot-1": {
+  "url": "https://partners.1c-bitrix.ru/upload/update/4ba/56pd9i971at729b5j9kq66pdpopbt7vp/allxls_slide_1.png",
+  "bytes": 153231,
+  "sha256": "cfca2345fa13297604088bf26f151a3276c0b83812a494f6cc41bb183fe7a82d",
+  "w": 1024,
+  "h": 714,
+  "source_bytes": 153231,
+  "file": "allxls-slide-1.png"
+ },
+ "shot-2": {
+  "url": "https://partners.1c-bitrix.ru/upload/update/cab/uxyio3wnu1lolfeh1zqbouufpjue6kib/allxls_slide_2.png",
+  "bytes": 119595,
+  "sha256": "9c3a1bd7b79338d75a69325e379213eeb92ffeb63a9990f8729f98c962535f52",
+  "w": 1024,
+  "h": 714,
+  "source_bytes": 119595,
+  "file": "allxls-slide-2.png"
+ },
+ "shot-3": {
+  "url": "https://partners.1c-bitrix.ru/upload/update/bd0/ivx7zxm9ppbcsspigz39wsj4oywgfr0x/allxls_slide_3.png",
+  "bytes": 118860,
+  "sha256": "d3835284526e97d9b696a92bc863cf5b9f733f350a6b083c97bf25d0203e77f8",
+  "w": 1024,
+  "h": 714,
+  "source_bytes": 118860,
+  "file": "allxls-slide-3.png"
+ },
+ "shot-4": {
+  "url": "https://partners.1c-bitrix.ru/upload/update/486/kapwg7onj9kow2w4yto5lninre5i03ai/allxls_slide_4.png",
+  "bytes": 122253,
+  "sha256": "35d2bd375b76c0007eb4fcf2ca8d0537ea9b6e866088a7abebb85f82fce06c21",
+  "w": 1024,
+  "h": 714,
+  "source_bytes": 122253,
+  "file": "allxls-slide-4.png"
+ },
+ "icon-135": {
+  "url": "https://partners.1c-bitrix.ru/upload/update/d73/ddpd88b5yo9aqvc183hag8yr3fdh1jcn/icon.png",
+  "bytes": 1122,
+  "sha256": "a4e26ccc41d5f268a616561f92a9d148a19abac0db41044499d014c0dfcfb47e",
+  "w": 135,
+  "h": 135,
+  "source_bytes": 1122,
+  "file": "icon.png"
+ }
+}
