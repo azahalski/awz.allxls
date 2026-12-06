@@ -1,9 +1,10 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="800" height="800" viewBox="0 0 800 800">
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="800">
 <rect width="800" height="800" fill="#FFF000"/>
-<g stroke="#F20A02" stroke-width="34" fill="none">
-  <rect x="120" y="235" width="560" height="330"/>
-  <line x1="306.67" y1="235" x2="306.67" y2="565"/>
-  <line x1="493.33" y1="235" x2="493.33" y2="565"/>
-  <line x1="120" y1="400" x2="680" y2="400"/>
-</g>
+<rect x="120" y="217" width="560" height="366" fill="none" stroke="#F20A02" stroke-width="34"/>
+<line x1="400" y1="217" x2="400" y2="583" fill="none" stroke="#F20A02" stroke-width="34"/>
+<line x1="120" y1="400" x2="680" y2="400" fill="none" stroke="#F20A02" stroke-width="34"/>
+<text x="252" y="330" font-size="58" text-anchor="middle" font-family="Liberation Sans" font-weight="700" fill="#F20A02">XLSX</text>
+<text x="548" y="330" font-size="58" text-anchor="middle" font-family="Liberation Sans" font-weight="700" fill="#F20A02">CSV</text>
+<text x="252" y="514" font-size="58" text-anchor="middle" font-family="Liberation Sans" font-weight="700" fill="#F20A02">XML</text>
+<text x="548" y="514" font-size="58" text-anchor="middle" font-family="Liberation Sans" font-weight="700" fill="#F20A02">JSON</text>
 </svg>
