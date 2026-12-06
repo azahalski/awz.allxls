@@ -803,6 +803,7 @@ class Pexport extends \Bitrix\Main\Engine\Controller {
             </div>
             <?}?>
 
+            <?if ($isXmlExport) {?>
             <div class="awz-allxls-mapdlg__section">XML</div>
             <?if ($slotMode) {?>
             <div style="color:#8a94a6;font-size:11px;padding:2px 0 6px;">Слот <b>###<?=($slot + 1)?></b> шаблона в имени колонки — значение подставляется на место этого ###</div>
@@ -815,6 +816,7 @@ class Pexport extends \Bitrix\Main\Engine\Controller {
                     <option value="none"<?=$xmlTextMode === 'none' ? ' selected' : ''?>>Без преобразования</option>
                 </select>
             </div>
+            <?}?>
 
             <div class="awz-allxls-mapdlg__section">Правила обработки</div>
 
