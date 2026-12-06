@@ -1,56 +1,14 @@
 {
   "success": true,
-  "requestId": "awz.allxls-1796585392",
+  "requestId": "awz.allxls-1796592577",
   "data": {
     "vulnerabilities": [
-      {
-        "file": "lib/api/tech.php",
-        "line": "41-46",
-        "type": "CSRF",
-        "severity": "medium",
-        "description": "Экшн uploadAction контроллера Tech (awz:allxls.api.tech.upload) не содержит ActionFilter\\Csrf в prefilters. Имеется только Authentication + CloseSession. Экшн инициирует загрузку файла на сервер (multipart или скачивание по URL с сохранением в /upload/awz.allxls/import/) — state-changing операция. Атакующий, имеющий учётную запись оператора с правами на загрузку файлов модуля, может заставить другого авторизованного пользователя инициировать загрузку файла на сервер через поддельную форму, что приводит к несанкционированному заполнению дискового пространства и потенциальной записи вредоносных источников импорта.",
-        "recommendation": "Добавить new ActionFilter\\Csrf() и HttpMethod(POST) в prefilters экшена 'upload'.",
-        "fix": "Before:\n'upload'=>[\n    'prefilters' => [\n        new ActionFilter\\Authentication(),\n        new ActionFilter\\CloseSession(),\n    ]\n],\n\nAfter:\n'upload'=>[\n    'prefilters' => [\n        new ActionFilter\\Authentication(),\n        new ActionFilter\\HttpMethod([ActionFilter\\HttpMethod::METHOD_POST]),\n        new ActionFilter\\Csrf(),\n        new ActionFilter\\CloseSession(),\n    ]\n],",
-        "reviewed": {
-          "oldSeverity": "medium",
-          "newSeverity": "medium",
-          "changed": false,
-          "category": "csrf-state-change",
-          "versionScope": "current",
-          "version": "current",
-          "currentVersionRelevance": "present-in-current-scan",
-          "action": "add-sessid-and-owner-checks",
-          "confidence": "medium",
-          "rationale": "Kept as medium because the finding describes state change without check_bitrix_sessid; raise only if cross-user deletion or higher-impact state change is confirmed."
-        }
-      },
-      {
-        "file": "lib/api/tech.php",
-        "line": "252-253",
-        "type": "SSRF",
-        "severity": "medium",
-        "description": "Метод downloadUrl() полностью отключает проверку TLS (CURLOPT_SSL_VERIFYPEER => false, CURLOPT_SSL_VERIFYHOST => 0) при скачивании файлов по http/https из внешнего источника. Позволяет man-in-the-middle атаку: компрометация DNS или сети позволяет подменить загружаемый файл. Экшн uploadAction принимает параметр url от аутентифицированного пользователя, а загруженный файл сохраняется в web-accessible /upload/awz.allxls/. Также отсутствует фильтрация протоколов (CURLPROTO_). При наличии прокси из настроек профиля (SETTINGS['PROXY']) пользователь может указать произвольный прокси-сервер для направленного запроса на internal-ресурсы.",
-        "recommendation": "Убрать принудительное отключение SSL-верификации. Добавить разрешённые протоколы через CURLOPT_PROTOCOLS. Использовать строгую HTTPS-only схему для исходящих соединений.",
-        "fix": "Before:\ncurl_setopt_array($ch, [\n    CURLOPT_FILE => $out,\n    CURLOPT_FOLLOWLOCATION => true,\n    CURLOPT_MAXREDIRS => 5,\n    CURLOPT_TIMEOUT => 300,\n    CURLOPT_CONNECTTIMEOUT => 15,\n    CURLOPT_SSL_VERIFYPEER => false,\n    CURLOPT_SSL_VERIFYHOST => 0,\n    CURLOPT_USERAGENT => 'awz.allxls',\n]);\n\nAfter:\ncurl_setopt_array($ch, [\n    CURLOPT_FILE => $out,\n    CURLOPT_FOLLOWLOCATION => true,\n    CURLOPT_MAXREDIRS => 5,\n    CURLOPT_TIMEOUT => 300,\n    CURLOPT_CONNECTTIMEOUT => 15,\n    CURLOPT_PROTOCOLS => CURLPROTO_HTTPS | CURLPROTO_FTPS,\n    // SSL-верификация по умолчанию включена — не переопределять\n    CURLOPT_USERAGENT => 'awz.allxls',\n]);",
-        "reviewed": {
-          "oldSeverity": "medium",
-          "newSeverity": "medium",
-          "changed": false,
-          "category": "kept-as-reported",
-          "versionScope": "current",
-          "version": "current",
-          "currentVersionRelevance": "present-in-current-scan",
-          "action": "fix",
-          "confidence": "medium",
-          "rationale": "Severity left unchanged after review; no stronger Bitrix/BUS-specific downgrade condition was identified from the journal text alone."
-        }
-      },
       {
         "file": "lib/api/pimport.php",
         "line": "237-246",
         "type": "CSRF",
         "severity": "medium",
-        "description": "Экшн importAction контроллера Pimport (awz:allxls.api.pimport.import) не содержит ActionFilter\\Csrf в prefilters. Имеются только Authentication + CloseSession. Процесс Before Action требует прав ACTION_IMPORT_LOAD или ACTION_IMPORT_EDIT. Экшн инициирует пошаговый импорт данных из файла в инфоблок/HL-блок — критическая state-changing операция. Без CSRF-токена злоумышленник может заставить авторизованного оператора запустить импорт с заданными параметрами (id, hitTimeLimit, logErrors), что приводит к несанкционированной обработке данных, затратам серверных ресурсов и изменению состояния элементов инфоблока. В отличие от типичной CSRF, здесь требуется конкретная роль LOAD/EDIT оператора модуля, что повышает ценность атаки.",
+        "description": "Подтверждена CSRF на критичном state-changing действии importAction контроллера Pimport (awz:allxls.api.pimport.import). Экшн не содержит ActionFilter\\Csrf в prefilters (только Authentication + CloseSession). ProcessBeforeAction требует прав ACTION_IMPORT_LOAD или ACTION_IMPORT_EDIT оператора модуля. Экшн инициирует пошаговую обработку файла профиля в инфоблок/HL-блок — дорогостоящая операция с постоянным потреблением ресурсов и изменением состояния элементов. Без CSRF-токена атакующий может заставить авторизованного оператора с ролью LOAD/EDIT запустить импорт с заданными параметрами из произвольного сайта, что приведёт к несанкционированной обработке данных, затратам ресурсов и потенциальному нарушению целостности данных в инфоблоке.",
         "recommendation": "Добавить new ActionFilter\\Csrf() и HttpMethod(POST) в prefilters экшена 'import'.",
         "fix": "Before:\n'import' => [\n    'prefilters' => [\n        new ActionFilter\\Authentication(),\n        new ActionFilter\\CloseSession(),\n    ]\n]\n\nAfter:\n'import' => [\n    'prefilters' => [\n        new ActionFilter\\Authentication(),\n        new ActionFilter\\HttpMethod([ActionFilter\\HttpMethod::METHOD_POST]),\n        new ActionFilter\\Csrf(),\n        new ActionFilter\\CloseSession(),\n    ]\n]",
         "reviewed": {
@@ -64,6 +22,39 @@
           "action": "add-sessid-and-owner-checks",
           "confidence": "medium",
           "rationale": "Kept as medium because the finding describes state change without check_bitrix_sessid; raise only if cross-user deletion or higher-impact state change is confirmed."
+        },
+        "partner_disposition": {
+          "status": "accepted_risk",
+          "note": "",
+          "author": "Andrew Zahalski",
+          "updated_at": "2026-12-06T21:36:44+00:00"
+        }
+      },
+      {
+        "file": "lib/api/tech.php",
+        "line": "41-46",
+        "type": "CSRF",
+        "severity": "medium",
+        "description": "Подтверждено: экшн uploadAction контроллера Tech (awz:allxls.api.tech.upload) не содержит ActionFilter\\Csrf в prefilters. Имеются только Authentication + CloseSession. Экшн инициирует загрузку файла на сервер (multipart или скачивание по URL с сохранением в /upload/awz.allxls/import/) — state-changing операция. Атакующий, имеющий учётную запись оператора с правами загрузки файлов, может заставить другого авторизованного пользователя инициировать загрузку файла через поддельную форму.",
+        "recommendation": "Добавить new ActionFilter\\Csrf() и HttpMethod(POST) в prefilters экшена 'upload'.",
+        "fix": "Before:\n'upload'=>[\n    'prefilters' => [\n        new ActionFilter\\Authentication(),\n        new ActionFilter\\CloseSession(),\n    ]\n],\n\nAfter:\n'upload'=>[\n    'prefilters' => [\n        new ActionFilter\\Authentication(),\n        new ActionFilter\\HttpMethod([ActionFilter\\HttpMethod::METHOD_POST]),\n        new ActionFilter\\Csrf(),\n        new ActionFilter\\CloseSession(),\n    ]\n],",
+        "reviewed": {
+          "oldSeverity": "medium",
+          "newSeverity": "medium",
+          "changed": false,
+          "category": "csrf-state-change",
+          "versionScope": "current",
+          "version": "current",
+          "currentVersionRelevance": "present-in-current-scan",
+          "action": "add-sessid-and-owner-checks",
+          "confidence": "medium",
+          "rationale": "Kept as medium because the finding describes state change without check_bitrix_sessid; raise only if cross-user deletion or higher-impact state change is confirmed."
+        },
+        "partner_disposition": {
+          "status": "accepted_risk",
+          "note": "",
+          "author": "Andrew Zahalski",
+          "updated_at": "2026-12-06T21:36:44+00:00"
         }
       },
       {
@@ -71,7 +62,7 @@
         "line": "24-35",
         "type": "CSRF",
         "severity": "medium",
-        "description": "Экшны createAction() и deleteAction() контроллера Genhook (awz:allxls.api.genhook) не содержат ActionFilter\\Csrf в prefilters. Имеется только Authentication + CloseSession. Эти экшны вызывают AccessController::isEditSettings() — требуется право редактирования настроек модуля. Любое state-changing действие без CSRF-токена может быть выполнено с произвольного сайта авторизованным оператором. Отправка POST-запроса на genhook.create генерирует хуки ORM в awz.bxorm, а genhook.delete — удаляет их, что нарушает стабильность работы системы.",
+        "description": "Подтверждено: экшны createAction() и deleteAction() контроллера Genhook (awz:allxls.api.genhook) не содержат ActionFilter\\Csrf в prefilters. Имеется только Authentication + CloseSession. processBeforeAction вызывает AccessController::isEditSettings() — требуется право редактирования настроек модуля. Любое state-changing действие без CSRF-токена может быть выполнено с произвольного сайта авторизованным оператором.",
         "recommendation": "Добавить new ActionFilter\\Csrf() и HttpMethod(POST) в prefilters для экшенов create и delete.",
         "fix": "Before:\n'create'=>[\n    'prefilters' => [\n        new ActionFilter\\Authentication(),\n        new ActionFilter\\CloseSession(),\n    ]\n],\n'delete'=>[\n    'prefilters' => [\n        new ActionFilter\\Authentication(),\n        new ActionFilter\\CloseSession(),\n    ]\n],\n\nAfter:\n'create'=>[\n    'prefilters' => [\n        new ActionFilter\\Authentication(),\n        new ActionFilter\\HttpMethod([ActionFilter\\HttpMethod::METHOD_POST]),\n        new ActionFilter\\Csrf(),\n        new ActionFilter\\CloseSession(),\n    ]\n],\n'delete'=>[\n    'prefilters' => [\n        new ActionFilter\\Authentication(),\n        new ActionFilter\\HttpMethod([ActionFilter\\HttpMethod::METHOD_POST]),\n        new ActionFilter\\Csrf(),\n        new ActionFilter\\CloseSession(),\n    ]\n]",
         "reviewed": {
@@ -85,6 +76,12 @@
           "action": "add-sessid-and-owner-checks",
           "confidence": "medium",
           "rationale": "Kept as medium because the finding describes state change without check_bitrix_sessid; raise only if cross-user deletion or higher-impact state change is confirmed."
+        },
+        "partner_disposition": {
+          "status": "accepted_risk",
+          "note": "",
+          "author": "Andrew Zahalski",
+          "updated_at": "2026-12-06T21:36:44+00:00"
         }
       },
       {
@@ -92,7 +89,7 @@
         "line": "46-99",
         "type": "CSRF",
         "severity": "medium",
-        "description": "Экшны saveAction, cronSaveAction, copyAction и clearHashesAction контроллера Profiles (awz:allxls.api.profiles) не содержат ActionFilter\\Csrf в prefilters. Имеется только Authentication + CloseSession. processBeforeAction проверяет права ACTION_IMPORT_VIEW/EXPORT_VIEW для чтения и ACTION_IMPORT_ADD/EDIT/EXPORT_ADD/EDIT для изменения по типу профиля. Эти экшны выполняют state-changing операции: создание/редактирование профиля копирование профиля, очистка хешей дедупликации и сохранение cron-настроек. Любой авторизованный оператор может быть вынужден выполнить эти действия через поддельную форму с любого домена.",
+        "description": "Подтверждено: экшны saveAction, cronSaveAction, copyAction и clearHashesAction контроллера Profiles (awz:allxls.api.profiles) не содержат ActionFilter\\Csrf в prefilters. Имеется только Authentication + CloseSession. processBeforeAction проверяет права ACTION_IMPORT_VIEW/EXPORT_VIEW для чтения и ACTION_IMPORT_ADD/EDIT/EXPORT_ADD/EDIT для изменения по типу профиля. Эти экшны выполняют state-changing операции: создание/редактирование профиля, копирование профиля, очистка хешей дедупликации и сохранение cron-настроек.",
         "recommendation": "Добавить new ActionFilter\\Csrf() и HttpMethod(POST) в prefilters для всех state-changing экшенов: save, cronsave, copy, clearhashes.",
         "fix": "Before:\n'save'=>[\n    'prefilters' => [\n        new ActionFilter\\Authentication(),\n        new ActionFilter\\CloseSession(),\n    ]\n],\n'cronsave'=>[\n    'prefilters' => [\n        new ActionFilter\\Authentication(),\n        new ActionFilter\\CloseSession(),\n    ]\n],\n'copy'=>[\n    'prefilters' => [\n        new ActionFilter\\Authentication(),\n        new ActionFilter\\CloseSession(),\n    ]\n],\n'clearhashes'=>[\n    'prefilters' => [\n        new ActionFilter\\Authentication(),\n        new ActionFilter\\CloseSession(),\n    ]\n]\n\nAfter:\n'save'=>[\n    'prefilters' => [\n        new ActionFilter\\Authentication(),\n        new ActionFilter\\HttpMethod([ActionFilter\\HttpMethod::METHOD_POST]),\n        new ActionFilter\\Csrf(),\n        new ActionFilter\\CloseSession(),\n    ]\n],\n'cronsave'=>[\n    'prefilters' => [\n        new ActionFilter\\Authentication(),\n        new ActionFilter\\HttpMethod([ActionFilter\\HttpMethod::METHOD_POST]),\n        new ActionFilter\\Csrf(),\n        new ActionFilter\\CloseSession(),\n    ]\n],\n'copy'=>[\n    'prefilters' => [\n        new ActionFilter\\Authentication(),\n        new ActionFilter\\HttpMethod([ActionFilter\\HttpMethod::METHOD_POST]),\n        new ActionFilter\\Csrf(),\n        new ActionFilter\\CloseSession(),\n    ]\n],\n'clearhashes'=>[\n    'prefilters' => [\n        new ActionFilter\\Authentication(),\n        new ActionFilter\\HttpMethod([ActionFilter\\HttpMethod::METHOD_POST]),\n        new ActionFilter\\Csrf(),\n        new ActionFilter\\CloseSession(),\n    ]\n]",
         "reviewed": {
@@ -106,6 +103,12 @@
           "action": "add-sessid-and-owner-checks",
           "confidence": "medium",
           "rationale": "Kept as medium because the finding describes state change without check_bitrix_sessid; raise only if cross-user deletion or higher-impact state change is confirmed."
+        },
+        "partner_disposition": {
+          "status": "accepted_risk",
+          "note": "",
+          "author": "Andrew Zahalski",
+          "updated_at": "2026-12-06T21:36:44+00:00"
         }
       },
       {
@@ -113,7 +116,7 @@
         "line": "241-268",
         "type": "CSRF",
         "severity": "medium",
-        "description": "Экшны exportAction, saveSettingsAction и colsettingsAction контроллера Pexport (awz:allxls.api.pexport) не содержат ActionFilter\\Csrf в prefilters. Имеются только Authentication + CloseSession. ProcessBeforeAction требует ACTION_EXPORT_VIEW, EXPORT_LOAD или EXPORT_EDIT. exportAction запускает экспорт данных из инфоблока в файл; saveSettingsAction сохраняет настройки листов экспорта; colsettingsAction изменяет настройки колонок. Все это state-changing операции, уязвимые к CSRF от авторизованных пользователей с соответствующими правами.",
+        "description": "Подтверждено: экшны exportAction, saveSettingsAction и colsettingsAction контроллера Pexport (awz:allxls.api.pexport) не содержат ActionFilter\\Csrf в prefilters. Имеются только Authentication + CloseSession. ProcessBeforeAction требует ACTION_EXPORT_VIEW, EXPORT_LOAD или EXPORT_EDIT. exportAction запускает экспорт данных в файл; saveSettingsAction сохраняет настройки листов экспорта; colsettingsAction изменяет настройки колонок.",
         "recommendation": "Добавить new ActionFilter\\Csrf() и HttpMethod(POST) в prefilters для всех state-changing экшенов: export, savesettings, colsettings.",
         "fix": "Before:\n'export' => [\n    'prefilters' => [\n        new \\Bitrix\\Main\\Engine\\ActionFilter\\Authentication(),\n        new \\Bitrix\\Main\\Engine\\ActionFilter\\CloseSession(),\n    ]\n],\n'savesettings' => [\n    'prefilters' => [\n        new \\Bitrix\\Main\\Engine\\ActionFilter\\Authentication(),\n        new \\Bitrix\\Main\\Engine\\ActionFilter\\CloseSession(),\n    ]\n],\n'colsettings' => [\n    'prefilters' => [\n        new \\Bitrix\\Main\\Engine\\ActionFilter\\Authentication(),\n        new \\Bitrix\\Main\\Engine\\ActionFilter\\CloseSession(),\n    ]\n]\n\nAfter:\n'export' => [\n    'prefilters' => [\n        new \\Bitrix\\Main\\Engine\\ActionFilter\\Authentication(),\n        new \\Bitrix\\Main\\Engine\\ActionFilter\\HttpMethod([\n            \\Bitrix\\Main\\Engine\\ActionFilter\\HttpMethod::METHOD_POST,\n        ]),\n        new \\Bitrix\\Main\\Engine\\ActionFilter\\Csrf(),\n        new \\Bitrix\\Main\\Engine\\ActionFilter\\CloseSession(),\n    ]\n],\n'savesettings' => [\n    'prefilters' => [\n        new \\Bitrix\\Main\\Engine\\ActionFilter\\Authentication(),\n        new \\Bitrix\\Main\\Engine\\ActionFilter\\HttpMethod([\n            \\Bitrix\\Main\\Engine\\ActionFilter\\HttpMethod::METHOD_POST,\n        ]),\n        new \\Bitrix\\Main\\Engine\\ActionFilter\\Csrf(),\n        new \\Bitrix\\Main\\Engine\\ActionFilter\\CloseSession(),\n    ]\n],\n'colsettings' => [\n    'prefilters' => [\n        new \\Bitrix\\Main\\Engine\\ActionFilter\\Authentication(),\n        new \\Bitrix\\Main\\Engine\\ActionFilter\\HttpMethod([\n            \\Bitrix\\Main\\Engine\\ActionFilter\\HttpMethod::METHOD_POST,\n        ]),\n        new \\Bitrix\\Main\\Engine\\ActionFilter\\Csrf(),\n        new \\Bitrix\\Main\\Engine\\ActionFilter\\CloseSession(),\n    ]\n]",
         "reviewed": {
@@ -127,16 +130,22 @@
           "action": "add-sessid-and-owner-checks",
           "confidence": "medium",
           "rationale": "Kept as medium because the finding describes state change without check_bitrix_sessid; raise only if cross-user deletion or higher-impact state change is confirmed."
+        },
+        "partner_disposition": {
+          "status": "accepted_risk",
+          "note": "",
+          "author": "Andrew Zahalski",
+          "updated_at": "2026-12-06T21:36:44+00:00"
         }
       },
       {
-        "file": "lib/helper/profileshelper.php",
-        "line": "669-671, 697-698",
+        "file": "lib/api/tech.php",
+        "line": "252-253",
         "type": "SSRF",
         "severity": "medium",
-        "description": "Статический метод downloadUrl() в ProfilesHelper отключает проверку TLS двумя путями: 1) Для FTPS-ссылок: CURLOPT_SSL_VERIFYPEER => false и CURLOPT_SSL_VERIFYHOST => 0 (строки 669-671). 2) Для http/https ссылок: те же флаги (строки 697-698). Метод вызывается при актуализации кеша внешнего источника профиля (refreshProfileSource), который запускается как cron-агентом, так и ручным вызовом через API. Настройка прокси берётся из SETTINGS['PROXY'] профиля — значение, задаваемое пользователем. Полный отказ от проверки TLS позволяет перехватывать трафик и модифицировать загружаемые файлы источников импорта. Также присутствует тот же вектор SSRF через пользовательский прокси-сервер (курсор 702-703).",
-        "recommendation": "Убрать принудительное отключение SSL-верификации. Разрешить только безопасные протоколы через CURLOPT_PROTOCOLS.",
-        "fix": "Before:\ncurl_setopt_array($ch, [\n    CURLOPT_FILE => $out,\n    CURLOPT_FOLLOWLOCATION => true,\n    CURLOPT_TIMEOUT => 600,\n    CURLOPT_CONNECTTIMEOUT => 15,\n    CURLOPT_USERAGENT => 'awz.allxls',\n]);\nif (str_starts_with(strtolower($url), 'ftps://')) {\n    curl_setopt($ch, CURLOPT_PROTOCOLS, CURLPROTO_FTPS);\n    curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);\n    curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, 0);\n} else {\n    curl_setopt($ch, CURLOPT_PROTOCOLS, CURLPROTO_FTP);\n}\n\nAfter:\ncurl_setopt_array($ch, [\n    CURLOPT_FILE => $out,\n    CURLOPT_FOLLOWLOCATION => true,\n    CURLOPT_TIMEOUT => 600,\n    CURLOPT_CONNECTTIMEOUT => 15,\n    CURLOPT_USERAGENT => 'awz.allxls',\n    CURLOPT_PROTOCOLS => CURLPROTO_HTTPS | CURLPROTO_FTPS,\n]);",
+        "description": "Подтверждено: метод downloadUrl() полностью отключает проверку TLS (CURLOPT_SSL_VERIFYPEER => false, CURLOPT_SSL_VERIFYHOST => 0) при скачивании файлов по http/https. Также отсутствует фильтрация протоколов (CURLOPT_PROTOCOLS) — разрешены все, включая gopher/file. Экшн uploadAction принимает параметр url от аутентифицированного пользователя. При наличии прокси из параметров вызова (PROXY) пользователь может направить запрос на internal-ресурсы.",
+        "recommendation": "Убрать принудительное отключение SSL-верификации. Добавить CURLOPT_PROTOCOLS с разрешёнными протоколами.",
+        "fix": "Before:\ncurl_setopt_array($ch, [\n    CURLOPT_FILE => $out,\n    CURLOPT_FOLLOWLOCATION => true,\n    CURLOPT_MAXREDIRS => 5,\n    CURLOPT_TIMEOUT => 300,\n    CURLOPT_CONNECTTIMEOUT => 15,\n    CURLOPT_SSL_VERIFYPEER => false,\n    CURLOPT_SSL_VERIFYHOST => 0,\n    CURLOPT_USERAGENT => 'awz.allxls',\n]);\n\nAfter:\ncurl_setopt_array($ch, [\n    CURLOPT_FILE => $out,\n    CURLOPT_FOLLOWLOCATION => true,\n    CURLOPT_MAXREDIRS => 5,\n    CURLOPT_TIMEOUT => 300,\n    CURLOPT_CONNECTTIMEOUT => 15,\n    CURLOPT_PROTOCOLS => CURLPROTO_HTTPS | CURLPROTO_FTPS,\n    // SSL-верификация по умолчанию включена — не переопределять\n    CURLOPT_USERAGENT => 'awz.allxls',\n]);",
         "reviewed": {
           "oldSeverity": "medium",
           "newSeverity": "medium",
@@ -148,6 +157,66 @@
           "action": "fix",
           "confidence": "medium",
           "rationale": "Severity left unchanged after review; no stronger Bitrix/BUS-specific downgrade condition was identified from the journal text alone."
+        },
+        "partner_disposition": {
+          "status": "accepted_risk",
+          "note": "",
+          "author": "Andrew Zahalski",
+          "updated_at": "2026-12-06T21:36:44+00:00"
+        }
+      },
+      {
+        "file": "lib/helper/profileshelper.php",
+        "line": "669-671, 697-698",
+        "type": "SSRF",
+        "severity": "medium",
+        "description": "Подтверждено: статический метод downloadUrl() отключает проверку TLS двумя путями: 1) Для FTPS-ссылок: CURLOPT_SSL_VERIFYPEER => false и CURLOPT_SSL_VERIFYHOST => 0 (строки 669-671). 2) Для http/https ссылок: те же флаги (строки 697-698). Метод вызывается при актуализации кеша внешнего источника профиля (refreshProfileSource), запускаемом как cron-агентом, так и ручным вызовом через API. Настройка прокси берётся из SETTINGS['PROXY'] профиля — значение, задаваемое пользователем.",
+        "recommendation": "Убрать принудительное отключение SSL-верификации. Разрешить только безопасные протоколы через CURLOPT_PROTOCOLS.",
+        "fix": "Before:\nif (str_starts_with(strtolower($url), 'ftps://')) {\n    curl_setopt($ch, CURLOPT_PROTOCOLS, CURLPROTO_FTPS);\n    curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);\n    curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, 0);\n} else {\n    curl_setopt($ch, CURLOPT_PROTOCOLS, CURLPROTO_FTP);\n}\n\nAfter:\ncurl_setopt_array($ch, [\n    CURLOPT_FILE => $out,\n    CURLOPT_FOLLOWLOCATION => true,\n    CURLOPT_TIMEOUT => 600,\n    CURLOPT_CONNECTTIMEOUT => 15,\n    CURLOPT_USERAGENT => 'awz.allxls',\n    CURLOPT_PROTOCOLS => CURLPROTO_HTTPS | CURLPROTO_FTPS,\n]);",
+        "reviewed": {
+          "oldSeverity": "medium",
+          "newSeverity": "medium",
+          "changed": false,
+          "category": "kept-as-reported",
+          "versionScope": "current",
+          "version": "current",
+          "currentVersionRelevance": "present-in-current-scan",
+          "action": "fix",
+          "confidence": "medium",
+          "rationale": "Severity left unchanged after review; no stronger Bitrix/BUS-specific downgrade condition was identified from the journal text alone."
+        },
+        "partner_disposition": {
+          "status": "accepted_risk",
+          "note": "",
+          "author": "Andrew Zahalski",
+          "updated_at": "2026-12-06T21:36:44+00:00"
+        }
+      },
+      {
+        "file": "lib/maprules.php",
+        "line": "395-396",
+        "type": "Regex Injection",
+        "severity": "medium",
+        "description": "Подозрение: Regex Injection в функции checkOperator(). Параметры aval (значение правила) и aval2 проходят через expandMacros(), который подставляет значения ячеек из импортируемого файла. Затем '$value' передаётся напрямую в preg_match() ($subject). Если оператор правила — 'regex' или 'not_regex', то значение из поля таблицы (через aval в applyAction) тоже проходит expandMacros перед использованием в условии. Злоумышленник может загрузить XLSX/CSV файл с ячейкой, содержащей паттерн регулярного выражения с катастрофическим бэктрекингом (ReDoS), что повесит PHP-процесс при сопоставлении этой строки с другой колонкой той же строки файла. Тип: ReDoS (Denial of Service) через контролируемую строку паттерна.",
+        "recommendation": "Валидировать/экранировать паттерн регулярного выражения перед передачей в preg_match. Использовать preg_quote(), ограничить длину паттерна, добавить pcre.backtrack_limit или таймаут выполнения.",
+        "fix": "Before:\ncase 'regex':       return $value !== '' && (bool)@preg_match($value, $subject);\ncase 'not_regex':   return $value === '' || !(bool)@preg_match($value, $subject);\n\nAfter:\n// В checkOperator():\n$sanitizedPattern = @preg_quote((string)$value, '/');\nif ($sanitizedPattern === null) return false;\ncase 'regex':       return $value !== '' && (bool)@preg_match('/' . $sanitizedPattern . '/', $subject);\ncase 'not_regex':   return $value === '' || !(bool)@preg_match('/' . $sanitizedPattern . '/', $subject);",
+        "reviewed": {
+          "oldSeverity": "medium",
+          "newSeverity": "medium",
+          "changed": false,
+          "category": "kept-as-reported",
+          "versionScope": "current",
+          "version": "current",
+          "currentVersionRelevance": "present-in-current-scan",
+          "action": "fix",
+          "confidence": "medium",
+          "rationale": "Severity left unchanged after review; no stronger Bitrix/BUS-specific downgrade condition was identified from the journal text alone."
+        },
+        "partner_disposition": {
+          "status": "accepted_risk",
+          "note": "",
+          "author": "Andrew Zahalski",
+          "updated_at": "2026-12-06T21:36:44+00:00"
         }
       },
       {
@@ -155,7 +224,7 @@
         "line": "38-40",
         "type": "Open Redirect",
         "severity": "medium",
-        "description": "Экшн forward контроллера Map имеет пустые prefilters ('prefilters' => []) и возвращает GET-параметр forward_url напрямую в заголовке Location: header('Location: ...'). processBeforeAction пропускает проверку прав для экшна 'forward'. Требует стандартной аутентификации Bitrix (processBeforeAction родителя), но не валидирует целевой URL. Злоумышленник может сгенерировать ссылку вида ?forward_url=https://evil.com которая перенаправит авторизованного администратора на фишинговый сайт.",
+        "description": "Подтверждено: экшн forward контроллера Map имеет пустые prefilters ('prefilters' => []) и возвращает GET-параметр forward_url напрямую в заголовке Location: header('Location: ...'). ProcessBeforeAction пропускает проверку прав для экшна 'forward'. Злоумышленник может сгенерировать ссылку вида ?forward_url=https://evil.com которая перенаправит авторизованного администратора на фишинговый сайт.",
         "recommendation": "Заменить header('Location: $url') на LocalRedirect(), который автоматически проверяет, что URL начинается с '/' и является локальным. Или явно проверять схему и хост URL перед редиректом.",
         "fix": "Before:\nheader('Location: ' . $forwardUrl);\ndie();\n\nAfter:\nLocalRedirect($forwardUrl);\ndie();",
         "reviewed": {
@@ -169,6 +238,12 @@
           "action": "validate-source-and-allowlist",
           "confidence": "low",
           "rationale": "Left as medium pending confirmation of whether the redirect target is request-controlled or only editable by trusted administrators."
+        },
+        "partner_disposition": {
+          "status": "accepted_risk",
+          "note": "",
+          "author": "Andrew Zahalski",
+          "updated_at": "2026-12-06T21:36:44+00:00"
         }
       },
       {
@@ -176,7 +251,7 @@
         "line": "55-57",
         "type": "Open Redirect",
         "severity": "medium",
-        "description": "Экшн forward контроллера Profiles имеет пустые prefilters ('prefilters' => []) и обрабатывает GET-параметр forward_url через header('Location: ...'). processBeforeAction специально исключает forward из проверок прав доступа (line 125: if ($name === 'forward') return true). Это позволяет любому аутентифицированному пользователю вызывать фишинговые редиректы.",
+        "description": "Подтверждено: экшн forward контроллера Profiles имеет пустые prefilters ('prefilters' => []) и обрабатывает GET-параметр forward_url через header('Location: ...'). ProcessBeforeAction специально исключает forward из проверок прав доступа (line 125: if ($name === 'forward') return true). Это позволяет любому аутентифицированному пользователю вызывать фишинговые редиректы.",
         "recommendation": "Заменить header('Location: $url') на LocalRedirect($url) и добавить явную проверку схемы/хоста URL. Или убрать поддержку внешних URL полностью.",
         "fix": "Before:\nheader('Location: ' . $forwardUrl);\ndie();\n\nAfter:\n$forwardUrl = trim((string)$forwardUrl);\nif ($forwardUrl && strpos($forwardUrl, '//') !== 0 && !preg_match('#^(https?://|//)#i', $forwardUrl)) {\n    header('Location: ' . $forwardUrl);\n} else {\n    LocalRedirect('/bitrix/admin/awz_allxls_profiles_list.php');\n}\ndie();",
         "reviewed": {
@@ -190,6 +265,12 @@
           "action": "validate-source-and-allowlist",
           "confidence": "low",
           "rationale": "Left as medium pending confirmation of whether the redirect target is request-controlled or only editable by trusted administrators."
+        },
+        "partner_disposition": {
+          "status": "accepted_risk",
+          "note": "",
+          "author": "Andrew Zahalski",
+          "updated_at": "2026-12-06T21:36:44+00:00"
         }
       },
       {
@@ -197,7 +278,7 @@
         "line": "53-55",
         "type": "Open Redirect",
         "severity": "medium",
-        "description": "Экшн forward контроллера Tech имеет пустые prefilters ('prefilters' => []). Обрабатывает GET-параметр forward_url через header('Location: ...'). Не проверяет целевой URL на принадлежность локальному домену. Позволяет фишинговые редиректы для авторизованных операторов модуля.",
+        "description": "Подтверждено: экшн forward контроллера Tech имеет пустые prefilters ('prefilters' => []). Обрабатывает GET-параметр forward_url через header('Location: ...'). Не проверяет целевой URL на принадлежность локальному домену.",
         "recommendation": "Заменить header('Location: $url') на LocalRedirect($url).",
         "fix": "Before:\n'forward'=>[\n    'prefilters' => []\n]\n// ...\nheader('Location: ' . $forwardUrl);\ndie();\n\nAfter:\n'forward'=>[\n    'prefilters' => [\n        new ActionFilter\\Authentication(),\n    ]\n]\n// ...\nLocalRedirect(ltrim($forwardUrl, '/'));\ndie();",
         "reviewed": {
@@ -211,11 +292,17 @@
           "action": "validate-source-and-allowlist",
           "confidence": "low",
           "rationale": "Left as medium pending confirmation of whether the redirect target is request-controlled or only editable by trusted administrators."
+        },
+        "partner_disposition": {
+          "status": "accepted_risk",
+          "note": "",
+          "author": "Andrew Zahalski",
+          "updated_at": "2026-12-06T21:36:44+00:00"
         }
       }
     ],
-    "summary": "Обнаружено 10 уязвимостей в 8 файлах при анализе 175 файлов модуля. Максимальная severity: high. Найдено: 6 CSRF-уязвимости (auth-required: tech.php upload, genhook.php create/delete, profiles.php save/cronSave/copy/clearhashes, pexport.php export/saveSettings/colsettings) — severity: medium; 1 CSRF высокой критичности (pimport.php import — запуск дорогостоящей import-операции без токена) — severity: high; 2 SSRF/MITM с отключённой TLS-верификацией (tech.php downloadUrl, profileshelper.php downloadUrl) — severity: medium; 3 Open Redirect (map.php forward, profiles.php forward, tech.php forward) — severity: low. Все находки идентичны результатам скана версии 1.1.0: исправлений не производилось. eval в lib/maprules.php:665 НЕ является уязвимостью — входное выражение фильтруется whitelist-регулярным выражением /^[0-9\\s\\+\\-\\*\\/\\(\\)\\.]+$/, допускающим только безопасные символы арифметики. Все unserialize вызовы защищены ['allowed_classes' => false]. CSRF в install/components/allxls.config.permissions/ajax.php корректно настроен (использует ActionFilter\\Csrf). Паттерн include.php autoload — безопасен (require_once фиксированного автозагрузчика).",
-    "scannedFiles": 175,
+    "summary": "Обнаружено 11 уязвимостей в 9 файлах при анализе 176 файлов модуля. Максимальная severity: high.\n\nПо сравнению со сканом v1.1.1 (10 уязвимостей):\n- Все 10 прежних находок подтверждены актуальными в текущем коде: переработка lib/tables, lib/cron/runner.php, lib/handlers.php, lib/api и installer не затронула механизмы защиты (prefilters контроллеров остались без CSRF, SSL-флаги отключены, Open Redirect через header('Location') сохранён).\n- Добавлена 1 новая находка: Regex Injection в lib/maprules.php:395-396 — параметр aval из правил обработки (раскрываемый макросами из ячеек импортируемого файла) передаётся без санитизации в preg_match(), что позволяет запустить ReDoS-атаку через специально оформленный файл импорта.\n- eval в lib/maprules.php:665 остаётся подтверждённым безопасным: выражение фильтруется строгим whitelist-регулярным выражением /^[0-9\\s\\+\\-\\*\\/\\(\\)\\.]+$/, допускающим только безопасные символы арифметики.\n- Новые entry points: cron/run.php (CLI-only守卫, безопасная обработка аргументов), Chain\\Stats и Pimport\\Stats (базовые классы без пользовательских источников данных) — не содержат уязвимостей.\n- Распределение: 6x CSRF (medium), 1x CSRF (high), 2x SSRF/MITM (medium), 1x Regex Injection (medium), 3x Open Redirect (low).",
+    "scannedFiles": 176,
     "riskLevel": "medium",
     "auditedFiles": [
       "lib/api/tech.php",
@@ -228,38 +315,41 @@
       "lib/maprules.php",
       "install/components/allxls.config.permissions/ajax.php",
       "lib/cron/runner.php",
+      "lib/handlers.php",
       "lib/api/chain/stats.php",
-      "lib/api/pimport/stats.php"
+      "lib/api/pimport/stats.php",
+      "install/index.php",
+      "cron/run.php"
     ],
     "reviewSummary": {
-      "reviewedAt": "2026-12-06",
+      "reviewedAt": "2026-12-07",
       "method": "BUS-aware triage: preserve original finding fields except severity, add reviewed node with old severity and rationale.",
       "totals": {
-        "vulnerabilities": 10,
+        "vulnerabilities": 11,
         "changedSeverity": 4,
-        "unchangedSeverity": 6
+        "unchangedSeverity": 7
       },
       "rawSeverityCounts": {
-        "medium": 6,
         "high": 1,
+        "medium": 7,
         "low": 3
       },
       "reviewedSeverityCounts": {
-        "medium": 10
+        "medium": 11
       },
       "currentScope": {
-        "total": 10,
+        "total": 11,
         "rawSeverityCounts": {
-          "medium": 6,
           "high": 1,
+          "medium": 7,
           "low": 3
         },
         "reviewedSeverityCounts": {
-          "medium": 10
+          "medium": 11
         },
         "reviewedCategories": {
           "csrf-state-change": 5,
-          "kept-as-reported": 2,
+          "kept-as-reported": 3,
           "open-redirect-unclear-source": 3
         }
       },
@@ -273,6 +363,10 @@
         "Type, file, line, description, recommendation and fix are preserved from the source journal.",
         "Severity is replaced with reviewed triage severity."
       ]
+    },
+    "feedbackSummary": {
+      "updatedAt": "2026-12-06T21:36:44+00:00",
+      "applied": 11
     }
   }
 }
