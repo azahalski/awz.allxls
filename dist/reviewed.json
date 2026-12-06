@@ -1,6 +1,6 @@
 {
   "success": true,
-  "requestId": "awz.allxls-1796592577",
+  "requestId": "awz.allxls-1796605854",
   "data": {
     "vulnerabilities": [
       {
@@ -22,120 +22,6 @@
           "action": "add-sessid-and-owner-checks",
           "confidence": "medium",
           "rationale": "Kept as medium because the finding describes state change without check_bitrix_sessid; raise only if cross-user deletion or higher-impact state change is confirmed."
-        },
-        "partner_disposition": {
-          "status": "accepted_risk",
-          "note": "",
-          "author": "Andrew Zahalski",
-          "updated_at": "2026-12-06T21:36:44+00:00"
-        }
-      },
-      {
-        "file": "lib/api/tech.php",
-        "line": "41-46",
-        "type": "CSRF",
-        "severity": "medium",
-        "description": "Подтверждено: экшн uploadAction контроллера Tech (awz:allxls.api.tech.upload) не содержит ActionFilter\\Csrf в prefilters. Имеются только Authentication + CloseSession. Экшн инициирует загрузку файла на сервер (multipart или скачивание по URL с сохранением в /upload/awz.allxls/import/) — state-changing операция. Атакующий, имеющий учётную запись оператора с правами загрузки файлов, может заставить другого авторизованного пользователя инициировать загрузку файла через поддельную форму.",
-        "recommendation": "Добавить new ActionFilter\\Csrf() и HttpMethod(POST) в prefilters экшена 'upload'.",
-        "fix": "Before:\n'upload'=>[\n    'prefilters' => [\n        new ActionFilter\\Authentication(),\n        new ActionFilter\\CloseSession(),\n    ]\n],\n\nAfter:\n'upload'=>[\n    'prefilters' => [\n        new ActionFilter\\Authentication(),\n        new ActionFilter\\HttpMethod([ActionFilter\\HttpMethod::METHOD_POST]),\n        new ActionFilter\\Csrf(),\n        new ActionFilter\\CloseSession(),\n    ]\n],",
-        "reviewed": {
-          "oldSeverity": "medium",
-          "newSeverity": "medium",
-          "changed": false,
-          "category": "csrf-state-change",
-          "versionScope": "current",
-          "version": "current",
-          "currentVersionRelevance": "present-in-current-scan",
-          "action": "add-sessid-and-owner-checks",
-          "confidence": "medium",
-          "rationale": "Kept as medium because the finding describes state change without check_bitrix_sessid; raise only if cross-user deletion or higher-impact state change is confirmed."
-        },
-        "partner_disposition": {
-          "status": "accepted_risk",
-          "note": "",
-          "author": "Andrew Zahalski",
-          "updated_at": "2026-12-06T21:36:44+00:00"
-        }
-      },
-      {
-        "file": "lib/api/genhook.php",
-        "line": "24-35",
-        "type": "CSRF",
-        "severity": "medium",
-        "description": "Подтверждено: экшны createAction() и deleteAction() контроллера Genhook (awz:allxls.api.genhook) не содержат ActionFilter\\Csrf в prefilters. Имеется только Authentication + CloseSession. processBeforeAction вызывает AccessController::isEditSettings() — требуется право редактирования настроек модуля. Любое state-changing действие без CSRF-токена может быть выполнено с произвольного сайта авторизованным оператором.",
-        "recommendation": "Добавить new ActionFilter\\Csrf() и HttpMethod(POST) в prefilters для экшенов create и delete.",
-        "fix": "Before:\n'create'=>[\n    'prefilters' => [\n        new ActionFilter\\Authentication(),\n        new ActionFilter\\CloseSession(),\n    ]\n],\n'delete'=>[\n    'prefilters' => [\n        new ActionFilter\\Authentication(),\n        new ActionFilter\\CloseSession(),\n    ]\n],\n\nAfter:\n'create'=>[\n    'prefilters' => [\n        new ActionFilter\\Authentication(),\n        new ActionFilter\\HttpMethod([ActionFilter\\HttpMethod::METHOD_POST]),\n        new ActionFilter\\Csrf(),\n        new ActionFilter\\CloseSession(),\n    ]\n],\n'delete'=>[\n    'prefilters' => [\n        new ActionFilter\\Authentication(),\n        new ActionFilter\\HttpMethod([ActionFilter\\HttpMethod::METHOD_POST]),\n        new ActionFilter\\Csrf(),\n        new ActionFilter\\CloseSession(),\n    ]\n]",
-        "reviewed": {
-          "oldSeverity": "medium",
-          "newSeverity": "medium",
-          "changed": false,
-          "category": "csrf-state-change",
-          "versionScope": "current",
-          "version": "current",
-          "currentVersionRelevance": "present-in-current-scan",
-          "action": "add-sessid-and-owner-checks",
-          "confidence": "medium",
-          "rationale": "Kept as medium because the finding describes state change without check_bitrix_sessid; raise only if cross-user deletion or higher-impact state change is confirmed."
-        },
-        "partner_disposition": {
-          "status": "accepted_risk",
-          "note": "",
-          "author": "Andrew Zahalski",
-          "updated_at": "2026-12-06T21:36:44+00:00"
-        }
-      },
-      {
-        "file": "lib/api/profiles.php",
-        "line": "46-99",
-        "type": "CSRF",
-        "severity": "medium",
-        "description": "Подтверждено: экшны saveAction, cronSaveAction, copyAction и clearHashesAction контроллера Profiles (awz:allxls.api.profiles) не содержат ActionFilter\\Csrf в prefilters. Имеется только Authentication + CloseSession. processBeforeAction проверяет права ACTION_IMPORT_VIEW/EXPORT_VIEW для чтения и ACTION_IMPORT_ADD/EDIT/EXPORT_ADD/EDIT для изменения по типу профиля. Эти экшны выполняют state-changing операции: создание/редактирование профиля, копирование профиля, очистка хешей дедупликации и сохранение cron-настроек.",
-        "recommendation": "Добавить new ActionFilter\\Csrf() и HttpMethod(POST) в prefilters для всех state-changing экшенов: save, cronsave, copy, clearhashes.",
-        "fix": "Before:\n'save'=>[\n    'prefilters' => [\n        new ActionFilter\\Authentication(),\n        new ActionFilter\\CloseSession(),\n    ]\n],\n'cronsave'=>[\n    'prefilters' => [\n        new ActionFilter\\Authentication(),\n        new ActionFilter\\CloseSession(),\n    ]\n],\n'copy'=>[\n    'prefilters' => [\n        new ActionFilter\\Authentication(),\n        new ActionFilter\\CloseSession(),\n    ]\n],\n'clearhashes'=>[\n    'prefilters' => [\n        new ActionFilter\\Authentication(),\n        new ActionFilter\\CloseSession(),\n    ]\n]\n\nAfter:\n'save'=>[\n    'prefilters' => [\n        new ActionFilter\\Authentication(),\n        new ActionFilter\\HttpMethod([ActionFilter\\HttpMethod::METHOD_POST]),\n        new ActionFilter\\Csrf(),\n        new ActionFilter\\CloseSession(),\n    ]\n],\n'cronsave'=>[\n    'prefilters' => [\n        new ActionFilter\\Authentication(),\n        new ActionFilter\\HttpMethod([ActionFilter\\HttpMethod::METHOD_POST]),\n        new ActionFilter\\Csrf(),\n        new ActionFilter\\CloseSession(),\n    ]\n],\n'copy'=>[\n    'prefilters' => [\n        new ActionFilter\\Authentication(),\n        new ActionFilter\\HttpMethod([ActionFilter\\HttpMethod::METHOD_POST]),\n        new ActionFilter\\Csrf(),\n        new ActionFilter\\CloseSession(),\n    ]\n],\n'clearhashes'=>[\n    'prefilters' => [\n        new ActionFilter\\Authentication(),\n        new ActionFilter\\HttpMethod([ActionFilter\\HttpMethod::METHOD_POST]),\n        new ActionFilter\\Csrf(),\n        new ActionFilter\\CloseSession(),\n    ]\n]",
-        "reviewed": {
-          "oldSeverity": "medium",
-          "newSeverity": "medium",
-          "changed": false,
-          "category": "csrf-state-change",
-          "versionScope": "current",
-          "version": "current",
-          "currentVersionRelevance": "present-in-current-scan",
-          "action": "add-sessid-and-owner-checks",
-          "confidence": "medium",
-          "rationale": "Kept as medium because the finding describes state change without check_bitrix_sessid; raise only if cross-user deletion or higher-impact state change is confirmed."
-        },
-        "partner_disposition": {
-          "status": "accepted_risk",
-          "note": "",
-          "author": "Andrew Zahalski",
-          "updated_at": "2026-12-06T21:36:44+00:00"
-        }
-      },
-      {
-        "file": "lib/api/pexport.php",
-        "line": "241-268",
-        "type": "CSRF",
-        "severity": "medium",
-        "description": "Подтверждено: экшны exportAction, saveSettingsAction и colsettingsAction контроллера Pexport (awz:allxls.api.pexport) не содержат ActionFilter\\Csrf в prefilters. Имеются только Authentication + CloseSession. ProcessBeforeAction требует ACTION_EXPORT_VIEW, EXPORT_LOAD или EXPORT_EDIT. exportAction запускает экспорт данных в файл; saveSettingsAction сохраняет настройки листов экспорта; colsettingsAction изменяет настройки колонок.",
-        "recommendation": "Добавить new ActionFilter\\Csrf() и HttpMethod(POST) в prefilters для всех state-changing экшенов: export, savesettings, colsettings.",
-        "fix": "Before:\n'export' => [\n    'prefilters' => [\n        new \\Bitrix\\Main\\Engine\\ActionFilter\\Authentication(),\n        new \\Bitrix\\Main\\Engine\\ActionFilter\\CloseSession(),\n    ]\n],\n'savesettings' => [\n    'prefilters' => [\n        new \\Bitrix\\Main\\Engine\\ActionFilter\\Authentication(),\n        new \\Bitrix\\Main\\Engine\\ActionFilter\\CloseSession(),\n    ]\n],\n'colsettings' => [\n    'prefilters' => [\n        new \\Bitrix\\Main\\Engine\\ActionFilter\\Authentication(),\n        new \\Bitrix\\Main\\Engine\\ActionFilter\\CloseSession(),\n    ]\n]\n\nAfter:\n'export' => [\n    'prefilters' => [\n        new \\Bitrix\\Main\\Engine\\ActionFilter\\Authentication(),\n        new \\Bitrix\\Main\\Engine\\ActionFilter\\HttpMethod([\n            \\Bitrix\\Main\\Engine\\ActionFilter\\HttpMethod::METHOD_POST,\n        ]),\n        new \\Bitrix\\Main\\Engine\\ActionFilter\\Csrf(),\n        new \\Bitrix\\Main\\Engine\\ActionFilter\\CloseSession(),\n    ]\n],\n'savesettings' => [\n    'prefilters' => [\n        new \\Bitrix\\Main\\Engine\\ActionFilter\\Authentication(),\n        new \\Bitrix\\Main\\Engine\\ActionFilter\\HttpMethod([\n            \\Bitrix\\Main\\Engine\\ActionFilter\\HttpMethod::METHOD_POST,\n        ]),\n        new \\Bitrix\\Main\\Engine\\ActionFilter\\Csrf(),\n        new \\Bitrix\\Main\\Engine\\ActionFilter\\CloseSession(),\n    ]\n],\n'colsettings' => [\n    'prefilters' => [\n        new \\Bitrix\\Main\\Engine\\ActionFilter\\Authentication(),\n        new \\Bitrix\\Main\\Engine\\ActionFilter\\HttpMethod([\n            \\Bitrix\\Main\\Engine\\ActionFilter\\HttpMethod::METHOD_POST,\n        ]),\n        new \\Bitrix\\Main\\Engine\\ActionFilter\\Csrf(),\n        new \\Bitrix\\Main\\Engine\\ActionFilter\\CloseSession(),\n    ]\n]",
-        "reviewed": {
-          "oldSeverity": "medium",
-          "newSeverity": "medium",
-          "changed": false,
-          "category": "csrf-state-change",
-          "versionScope": "current",
-          "version": "current",
-          "currentVersionRelevance": "present-in-current-scan",
-          "action": "add-sessid-and-owner-checks",
-          "confidence": "medium",
-          "rationale": "Kept as medium because the finding describes state change without check_bitrix_sessid; raise only if cross-user deletion or higher-impact state change is confirmed."
-        },
-        "partner_disposition": {
-          "status": "accepted_risk",
-          "note": "",
-          "author": "Andrew Zahalski",
-          "updated_at": "2026-12-06T21:36:44+00:00"
         }
       },
       {
@@ -157,12 +43,6 @@
           "action": "fix",
           "confidence": "medium",
           "rationale": "Severity left unchanged after review; no stronger Bitrix/BUS-specific downgrade condition was identified from the journal text alone."
-        },
-        "partner_disposition": {
-          "status": "accepted_risk",
-          "note": "",
-          "author": "Andrew Zahalski",
-          "updated_at": "2026-12-06T21:36:44+00:00"
         }
       },
       {
@@ -184,12 +64,6 @@
           "action": "fix",
           "confidence": "medium",
           "rationale": "Severity left unchanged after review; no stronger Bitrix/BUS-specific downgrade condition was identified from the journal text alone."
-        },
-        "partner_disposition": {
-          "status": "accepted_risk",
-          "note": "",
-          "author": "Andrew Zahalski",
-          "updated_at": "2026-12-06T21:36:44+00:00"
         }
       },
       {
@@ -211,146 +85,140 @@
           "action": "fix",
           "confidence": "medium",
           "rationale": "Severity left unchanged after review; no stronger Bitrix/BUS-specific downgrade condition was identified from the journal text alone."
-        },
-        "partner_disposition": {
-          "status": "accepted_risk",
-          "note": "",
-          "author": "Andrew Zahalski",
-          "updated_at": "2026-12-06T21:36:44+00:00"
         }
       },
       {
-        "file": "lib/api/map.php",
-        "line": "38-40",
-        "type": "Open Redirect",
+        "file": "lib/api/genhook.php",
+        "line": "24-35",
+        "type": "CSRF",
         "severity": "medium",
-        "description": "Подтверждено: экшн forward контроллера Map имеет пустые prefilters ('prefilters' => []) и возвращает GET-параметр forward_url напрямую в заголовке Location: header('Location: ...'). ProcessBeforeAction пропускает проверку прав для экшна 'forward'. Злоумышленник может сгенерировать ссылку вида ?forward_url=https://evil.com которая перенаправит авторизованного администратора на фишинговый сайт.",
-        "recommendation": "Заменить header('Location: $url') на LocalRedirect(), который автоматически проверяет, что URL начинается с '/' и является локальным. Или явно проверять схему и хост URL перед редиректом.",
-        "fix": "Before:\nheader('Location: ' . $forwardUrl);\ndie();\n\nAfter:\nLocalRedirect($forwardUrl);\ndie();",
+        "description": "Подтверждено: экшны createAction() и deleteAction() контроллера Genhook (awz:allxls.api.genhook) не содержат ActionFilter\\Csrf в prefilters. Имеется только Authentication + CloseSession. processBeforeAction вызывает AccessController::isEditSettings() — требуется право редактирования настроек модуля. Любое state-changing действие без CSRF-токена может быть выполнено с произвольного сайта авторизованным оператором.",
+        "recommendation": "Добавить new ActionFilter\\Csrf() и HttpMethod(POST) в prefilters для экшенов create и delete.",
+        "fix": "Before:\n'create'=>[\n    'prefilters' => [\n        new ActionFilter\\Authentication(),\n        new ActionFilter\\CloseSession(),\n    ]\n],\n'delete'=>[\n    'prefilters' => [\n        new ActionFilter\\Authentication(),\n        new ActionFilter\\CloseSession(),\n    ]\n],\n\nAfter:\n'create'=>[\n    'prefilters' => [\n        new ActionFilter\\Authentication(),\n        new ActionFilter\\HttpMethod([ActionFilter\\HttpMethod::METHOD_POST]),\n        new ActionFilter\\Csrf(),\n        new ActionFilter\\CloseSession(),\n    ]\n],\n'delete'=>[\n    'prefilters' => [\n        new ActionFilter\\Authentication(),\n        new ActionFilter\\HttpMethod([ActionFilter\\HttpMethod::METHOD_POST]),\n        new ActionFilter\\Csrf(),\n        new ActionFilter\\CloseSession(),\n    ]\n]",
         "reviewed": {
-          "oldSeverity": "low",
+          "oldSeverity": "medium",
           "newSeverity": "medium",
-          "changed": true,
-          "category": "open-redirect-unclear-source",
+          "changed": false,
+          "category": "csrf-state-change",
           "versionScope": "current",
           "version": "current",
           "currentVersionRelevance": "present-in-current-scan",
-          "action": "validate-source-and-allowlist",
-          "confidence": "low",
-          "rationale": "Left as medium pending confirmation of whether the redirect target is request-controlled or only editable by trusted administrators."
-        },
-        "partner_disposition": {
-          "status": "accepted_risk",
-          "note": "",
-          "author": "Andrew Zahalski",
-          "updated_at": "2026-12-06T21:36:44+00:00"
+          "action": "add-sessid-and-owner-checks",
+          "confidence": "medium",
+          "rationale": "Kept as medium because the finding describes state change without check_bitrix_sessid; raise only if cross-user deletion or higher-impact state change is confirmed."
         }
       },
       {
         "file": "lib/api/profiles.php",
-        "line": "55-57",
-        "type": "Open Redirect",
+        "line": "46-99",
+        "type": "CSRF",
         "severity": "medium",
-        "description": "Подтверждено: экшн forward контроллера Profiles имеет пустые prefilters ('prefilters' => []) и обрабатывает GET-параметр forward_url через header('Location: ...'). ProcessBeforeAction специально исключает forward из проверок прав доступа (line 125: if ($name === 'forward') return true). Это позволяет любому аутентифицированному пользователю вызывать фишинговые редиректы.",
-        "recommendation": "Заменить header('Location: $url') на LocalRedirect($url) и добавить явную проверку схемы/хоста URL. Или убрать поддержку внешних URL полностью.",
-        "fix": "Before:\nheader('Location: ' . $forwardUrl);\ndie();\n\nAfter:\n$forwardUrl = trim((string)$forwardUrl);\nif ($forwardUrl && strpos($forwardUrl, '//') !== 0 && !preg_match('#^(https?://|//)#i', $forwardUrl)) {\n    header('Location: ' . $forwardUrl);\n} else {\n    LocalRedirect('/bitrix/admin/awz_allxls_profiles_list.php');\n}\ndie();",
+        "description": "Подтверждено: экшны saveAction, cronSaveAction, copyAction и clearHashesAction контроллера Profiles (awz:allxls.api.profiles) не содержат ActionFilter\\Csrf в prefilters. Имеется только Authentication + CloseSession. processBeforeAction проверяет права ACTION_IMPORT_VIEW/EXPORT_VIEW для чтения и ACTION_IMPORT_ADD/EDIT/EXPORT_ADD/EDIT для изменения по типу профиля. Эти экшны выполняют state-changing операции: создание/редактирование профиля, копирование профиля, очистка хешей дедупликации и сохранение cron-настроек.",
+        "recommendation": "Добавить new ActionFilter\\Csrf() и HttpMethod(POST) в prefilters для всех state-changing экшенов: save, cronsave, copy, clearhashes.",
+        "fix": "Before:\n'save'=>[\n    'prefilters' => [\n        new ActionFilter\\Authentication(),\n        new ActionFilter\\CloseSession(),\n    ]\n],\n'cronsave'=>[\n    'prefilters' => [\n        new ActionFilter\\Authentication(),\n        new ActionFilter\\CloseSession(),\n    ]\n],\n'copy'=>[\n    'prefilters' => [\n        new ActionFilter\\Authentication(),\n        new ActionFilter\\CloseSession(),\n    ]\n],\n'clearhashes'=>[\n    'prefilters' => [\n        new ActionFilter\\Authentication(),\n        new ActionFilter\\CloseSession(),\n    ]\n]\n\nAfter:\n'save'=>[\n    'prefilters' => [\n        new ActionFilter\\Authentication(),\n        new ActionFilter\\HttpMethod([ActionFilter\\HttpMethod::METHOD_POST]),\n        new ActionFilter\\Csrf(),\n        new ActionFilter\\CloseSession(),\n    ]\n],\n'cronsave'=>[\n    'prefilters' => [\n        new ActionFilter\\Authentication(),\n        new ActionFilter\\HttpMethod([ActionFilter\\HttpMethod::METHOD_POST]),\n        new ActionFilter\\Csrf(),\n        new ActionFilter\\CloseSession(),\n    ]\n],\n'copy'=>[\n    'prefilters' => [\n        new ActionFilter\\Authentication(),\n        new ActionFilter\\HttpMethod([ActionFilter\\HttpMethod::METHOD_POST]),\n        new ActionFilter\\Csrf(),\n        new ActionFilter\\CloseSession(),\n    ]\n],\n'clearhashes'=>[\n    'prefilters' => [\n        new ActionFilter\\Authentication(),\n        new ActionFilter\\HttpMethod([ActionFilter\\HttpMethod::METHOD_POST]),\n        new ActionFilter\\Csrf(),\n        new ActionFilter\\CloseSession(),\n    ]\n]",
         "reviewed": {
-          "oldSeverity": "low",
+          "oldSeverity": "medium",
           "newSeverity": "medium",
-          "changed": true,
-          "category": "open-redirect-unclear-source",
+          "changed": false,
+          "category": "csrf-state-change",
           "versionScope": "current",
           "version": "current",
           "currentVersionRelevance": "present-in-current-scan",
-          "action": "validate-source-and-allowlist",
-          "confidence": "low",
-          "rationale": "Left as medium pending confirmation of whether the redirect target is request-controlled or only editable by trusted administrators."
-        },
-        "partner_disposition": {
-          "status": "accepted_risk",
-          "note": "",
-          "author": "Andrew Zahalski",
-          "updated_at": "2026-12-06T21:36:44+00:00"
+          "action": "add-sessid-and-owner-checks",
+          "confidence": "medium",
+          "rationale": "Kept as medium because the finding describes state change without check_bitrix_sessid; raise only if cross-user deletion or higher-impact state change is confirmed."
+        }
+      },
+      {
+        "file": "lib/api/pexport.php",
+        "line": "241-268",
+        "type": "CSRF",
+        "severity": "medium",
+        "description": "Подтверждено: экшны exportAction, saveSettingsAction и colsettingsAction контроллера Pexport (awz:allxls.api.pexport) не содержат ActionFilter\\Csrf в prefilters. Имеются только Authentication + CloseSession. ProcessBeforeAction требует ACTION_EXPORT_VIEW, EXPORT_LOAD или EXPORT_EDIT. exportAction запускает экспорт данных в файл; saveSettingsAction сохраняет настройки листов экспорта; colsettingsAction изменяет настройки колонок.",
+        "recommendation": "Добавить new ActionFilter\\Csrf() и HttpMethod(POST) в prefilters для всех state-changing экшенов: export, savesettings, colsettings.",
+        "fix": "Before:\n'export' => [\n    'prefilters' => [\n        new \\Bitrix\\Main\\Engine\\ActionFilter\\Authentication(),\n        new \\Bitrix\\Main\\Engine\\ActionFilter\\CloseSession(),\n    ]\n],\n'savesettings' => [\n    'prefilters' => [\n        new \\Bitrix\\Main\\Engine\\ActionFilter\\Authentication(),\n        new \\Bitrix\\Main\\Engine\\ActionFilter\\CloseSession(),\n    ]\n],\n'colsettings' => [\n    'prefilters' => [\n        new \\Bitrix\\Main\\Engine\\ActionFilter\\Authentication(),\n        new \\Bitrix\\Main\\Engine\\ActionFilter\\CloseSession(),\n    ]\n]\n\nAfter:\n'export' => [\n    'prefilters' => [\n        new \\Bitrix\\Main\\Engine\\ActionFilter\\Authentication(),\n        new \\Bitrix\\Main\\Engine\\ActionFilter\\HttpMethod([\n            \\Bitrix\\Main\\Engine\\ActionFilter\\HttpMethod::METHOD_POST,\n        ]),\n        new \\Bitrix\\Main\\Engine\\ActionFilter\\Csrf(),\n        new \\Bitrix\\Main\\Engine\\ActionFilter\\CloseSession(),\n    ]\n],\n'savesettings' => [\n    'prefilters' => [\n        new \\Bitrix\\Main\\Engine\\ActionFilter\\Authentication(),\n        new \\Bitrix\\Main\\Engine\\ActionFilter\\HttpMethod([\n            \\Bitrix\\Main\\Engine\\ActionFilter\\HttpMethod::METHOD_POST,\n        ]),\n        new \\Bitrix\\Main\\Engine\\ActionFilter\\Csrf(),\n        new \\Bitrix\\Main\\Engine\\ActionFilter\\CloseSession(),\n    ]\n],\n'colsettings' => [\n    'prefilters' => [\n        new \\Bitrix\\Main\\Engine\\ActionFilter\\Authentication(),\n        new \\Bitrix\\Main\\Engine\\ActionFilter\\HttpMethod([\n            \\Bitrix\\Main\\Engine\\ActionFilter\\HttpMethod::METHOD_POST,\n        ]),\n        new \\Bitrix\\Main\\Engine\\ActionFilter\\Csrf(),\n        new \\Bitrix\\Main\\Engine\\ActionFilter\\CloseSession(),\n    ]\n]",
+        "reviewed": {
+          "oldSeverity": "medium",
+          "newSeverity": "medium",
+          "changed": false,
+          "category": "csrf-state-change",
+          "versionScope": "current",
+          "version": "current",
+          "currentVersionRelevance": "present-in-current-scan",
+          "action": "add-sessid-and-owner-checks",
+          "confidence": "medium",
+          "rationale": "Kept as medium because the finding describes state change without check_bitrix_sessid; raise only if cross-user deletion or higher-impact state change is confirmed."
         }
       },
       {
         "file": "lib/api/tech.php",
-        "line": "53-55",
-        "type": "Open Redirect",
+        "line": "41-46",
+        "type": "CSRF",
         "severity": "medium",
-        "description": "Подтверждено: экшн forward контроллера Tech имеет пустые prefilters ('prefilters' => []). Обрабатывает GET-параметр forward_url через header('Location: ...'). Не проверяет целевой URL на принадлежность локальному домену.",
-        "recommendation": "Заменить header('Location: $url') на LocalRedirect($url).",
-        "fix": "Before:\n'forward'=>[\n    'prefilters' => []\n]\n// ...\nheader('Location: ' . $forwardUrl);\ndie();\n\nAfter:\n'forward'=>[\n    'prefilters' => [\n        new ActionFilter\\Authentication(),\n    ]\n]\n// ...\nLocalRedirect(ltrim($forwardUrl, '/'));\ndie();",
+        "description": "Подтверждено: экшн uploadAction контроллера Tech (awz:allxls.api.tech.upload) не содержит ActionFilter\\Csrf в prefilters. Имеются только Authentication + CloseSession. Экшн инициирует загрузку файла на сервер (multipart или скачивание по URL с сохранением в /upload/awz.allxls/import/) — state-changing операция. Атакующий, имеющий учётную запись оператора с правами загрузки файлов, может заставить другого авторизованного пользователя инициировать загрузку файла через поддельную форму.",
+        "recommendation": "Добавить new ActionFilter\\Csrf() и HttpMethod(POST) в prefilters экшена 'upload'.",
+        "fix": "Before:\n'upload'=>[\n    'prefilters' => [\n        new ActionFilter\\Authentication(),\n        new ActionFilter\\CloseSession(),\n    ]\n],\n\nAfter:\n'upload'=>[\n    'prefilters' => [\n        new ActionFilter\\Authentication(),\n        new ActionFilter\\HttpMethod([ActionFilter\\HttpMethod::METHOD_POST]),\n        new ActionFilter\\Csrf(),\n        new ActionFilter\\CloseSession(),\n    ]\n],",
         "reviewed": {
-          "oldSeverity": "low",
+          "oldSeverity": "medium",
           "newSeverity": "medium",
-          "changed": true,
-          "category": "open-redirect-unclear-source",
+          "changed": false,
+          "category": "csrf-state-change",
           "versionScope": "current",
           "version": "current",
           "currentVersionRelevance": "present-in-current-scan",
-          "action": "validate-source-and-allowlist",
-          "confidence": "low",
-          "rationale": "Left as medium pending confirmation of whether the redirect target is request-controlled or only editable by trusted administrators."
-        },
-        "partner_disposition": {
-          "status": "accepted_risk",
-          "note": "",
-          "author": "Andrew Zahalski",
-          "updated_at": "2026-12-06T21:36:44+00:00"
+          "action": "add-sessid-and-owner-checks",
+          "confidence": "medium",
+          "rationale": "Kept as medium because the finding describes state change without check_bitrix_sessid; raise only if cross-user deletion or higher-impact state change is confirmed."
         }
       }
     ],
-    "summary": "Обнаружено 11 уязвимостей в 9 файлах при анализе 176 файлов модуля. Максимальная severity: high.\n\nПо сравнению со сканом v1.1.1 (10 уязвимостей):\n- Все 10 прежних находок подтверждены актуальными в текущем коде: переработка lib/tables, lib/cron/runner.php, lib/handlers.php, lib/api и installer не затронула механизмы защиты (prefilters контроллеров остались без CSRF, SSL-флаги отключены, Open Redirect через header('Location') сохранён).\n- Добавлена 1 новая находка: Regex Injection в lib/maprules.php:395-396 — параметр aval из правил обработки (раскрываемый макросами из ячеек импортируемого файла) передаётся без санитизации в preg_match(), что позволяет запустить ReDoS-атаку через специально оформленный файл импорта.\n- eval в lib/maprules.php:665 остаётся подтверждённым безопасным: выражение фильтруется строгим whitelist-регулярным выражением /^[0-9\\s\\+\\-\\*\\/\\(\\)\\.]+$/, допускающим только безопасные символы арифметики.\n- Новые entry points: cron/run.php (CLI-only守卫, безопасная обработка аргументов), Chain\\Stats и Pimport\\Stats (базовые классы без пользовательских источников данных) — не содержат уязвимостей.\n- Распределение: 6x CSRF (medium), 1x CSRF (high), 2x SSRF/MITM (medium), 1x Regex Injection (medium), 3x Open Redirect (low).",
+    "summary": "Пере-аудит модуля перед релизом 1.1.3: 8 уязвимостей в 7 файлах, все ранее известны и подтверждены по текущему коду (3 прошлых finding'а Open Redirect на недоступные forward-эндпоинты не воспроизводятся и исключены). Максимальная severity: medium после BUS-триажа.",
     "scannedFiles": 176,
     "riskLevel": "medium",
     "auditedFiles": [
-      "lib/api/tech.php",
-      "lib/api/pimport.php",
-      "lib/api/genhook.php",
-      "lib/api/profiles.php",
-      "lib/api/pexport.php",
-      "lib/api/map.php",
-      "lib/helper/profileshelper.php",
-      "lib/maprules.php",
-      "install/components/allxls.config.permissions/ajax.php",
-      "lib/cron/runner.php",
+      "include.php",
       "lib/handlers.php",
+      "lib/maprules.php",
+      "lib/api/map.php",
+      "lib/api/profiles.php",
+      "lib/api/pimport.php",
+      "lib/api/pexport.php",
+      "lib/api/tech.php",
+      "lib/api/genhook.php",
       "lib/api/chain/stats.php",
       "lib/api/pimport/stats.php",
-      "install/index.php",
+      "lib/helper/profileshelper.php",
+      "admin/profiles_edit.php",
+      "admin/sections_edit.php",
       "cron/run.php"
     ],
     "reviewSummary": {
       "reviewedAt": "2026-12-07",
       "method": "BUS-aware triage: preserve original finding fields except severity, add reviewed node with old severity and rationale.",
       "totals": {
-        "vulnerabilities": 11,
-        "changedSeverity": 4,
+        "vulnerabilities": 8,
+        "changedSeverity": 1,
         "unchangedSeverity": 7
       },
       "rawSeverityCounts": {
         "high": 1,
-        "medium": 7,
-        "low": 3
+        "medium": 7
       },
       "reviewedSeverityCounts": {
-        "medium": 11
+        "medium": 8
       },
       "currentScope": {
-        "total": 11,
+        "total": 8,
         "rawSeverityCounts": {
           "high": 1,
-          "medium": 7,
-          "low": 3
+          "medium": 7
         },
         "reviewedSeverityCounts": {
-          "medium": 11
+          "medium": 8
         },
         "reviewedCategories": {
           "csrf-state-change": 5,
-          "kept-as-reported": 3,
-          "open-redirect-unclear-source": 3
+          "kept-as-reported": 3
         }
       },
       "historicalUpdatePackages": {
@@ -363,10 +231,6 @@
         "Type, file, line, description, recommendation and fix are preserved from the source journal.",
         "Severity is replaced with reviewed triage severity."
       ]
-    },
-    "feedbackSummary": {
-      "updatedAt": "2026-12-06T21:36:44+00:00",
-      "applied": 11
     }
   }
 }

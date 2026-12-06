@@ -1,6 +1,6 @@
 {
   "success": true,
-  "requestId": "awz.allxls-1796592577",
+  "requestId": "awz.allxls-1796605854",
   "data": {
     "vulnerabilities": [
       {
@@ -14,12 +14,30 @@
       },
       {
         "file": "lib/api/tech.php",
-        "line": "41-46",
-        "type": "CSRF",
+        "line": "252-253",
+        "type": "SSRF",
         "severity": "medium",
-        "description": "Подтверждено: экшн uploadAction контроллера Tech (awz:allxls.api.tech.upload) не содержит ActionFilter\\Csrf в prefilters. Имеются только Authentication + CloseSession. Экшн инициирует загрузку файла на сервер (multipart или скачивание по URL с сохранением в /upload/awz.allxls/import/) — state-changing операция. Атакующий, имеющий учётную запись оператора с правами загрузки файлов, может заставить другого авторизованного пользователя инициировать загрузку файла через поддельную форму.",
-        "recommendation": "Добавить new ActionFilter\\Csrf() и HttpMethod(POST) в prefilters экшена 'upload'.",
-        "fix": "Before:\n'upload'=>[\n    'prefilters' => [\n        new ActionFilter\\Authentication(),\n        new ActionFilter\\CloseSession(),\n    ]\n],\n\nAfter:\n'upload'=>[\n    'prefilters' => [\n        new ActionFilter\\Authentication(),\n        new ActionFilter\\HttpMethod([ActionFilter\\HttpMethod::METHOD_POST]),\n        new ActionFilter\\Csrf(),\n        new ActionFilter\\CloseSession(),\n    ]\n],"
+        "description": "Подтверждено: метод downloadUrl() полностью отключает проверку TLS (CURLOPT_SSL_VERIFYPEER => false, CURLOPT_SSL_VERIFYHOST => 0) при скачивании файлов по http/https. Также отсутствует фильтрация протоколов (CURLOPT_PROTOCOLS) — разрешены все, включая gopher/file. Экшн uploadAction принимает параметр url от аутентифицированного пользователя. При наличии прокси из параметров вызова (PROXY) пользователь может направить запрос на internal-ресурсы.",
+        "recommendation": "Убрать принудительное отключение SSL-верификации. Добавить CURLOPT_PROTOCOLS с разрешёнными протоколами.",
+        "fix": "Before:\ncurl_setopt_array($ch, [\n    CURLOPT_FILE => $out,\n    CURLOPT_FOLLOWLOCATION => true,\n    CURLOPT_MAXREDIRS => 5,\n    CURLOPT_TIMEOUT => 300,\n    CURLOPT_CONNECTTIMEOUT => 15,\n    CURLOPT_SSL_VERIFYPEER => false,\n    CURLOPT_SSL_VERIFYHOST => 0,\n    CURLOPT_USERAGENT => 'awz.allxls',\n]);\n\nAfter:\ncurl_setopt_array($ch, [\n    CURLOPT_FILE => $out,\n    CURLOPT_FOLLOWLOCATION => true,\n    CURLOPT_MAXREDIRS => 5,\n    CURLOPT_TIMEOUT => 300,\n    CURLOPT_CONNECTTIMEOUT => 15,\n    CURLOPT_PROTOCOLS => CURLPROTO_HTTPS | CURLPROTO_FTPS,\n    // SSL-верификация по умолчанию включена — не переопределять\n    CURLOPT_USERAGENT => 'awz.allxls',\n]);"
+      },
+      {
+        "file": "lib/helper/profileshelper.php",
+        "line": "669-671, 697-698",
+        "type": "SSRF",
+        "severity": "medium",
+        "description": "Подтверждено: статический метод downloadUrl() отключает проверку TLS двумя путями: 1) Для FTPS-ссылок: CURLOPT_SSL_VERIFYPEER => false и CURLOPT_SSL_VERIFYHOST => 0 (строки 669-671). 2) Для http/https ссылок: те же флаги (строки 697-698). Метод вызывается при актуализации кеша внешнего источника профиля (refreshProfileSource), запускаемом как cron-агентом, так и ручным вызовом через API. Настройка прокси берётся из SETTINGS['PROXY'] профиля — значение, задаваемое пользователем.",
+        "recommendation": "Убрать принудительное отключение SSL-верификации. Разрешить только безопасные протоколы через CURLOPT_PROTOCOLS.",
+        "fix": "Before:\nif (str_starts_with(strtolower($url), 'ftps://')) {\n    curl_setopt($ch, CURLOPT_PROTOCOLS, CURLPROTO_FTPS);\n    curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);\n    curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, 0);\n} else {\n    curl_setopt($ch, CURLOPT_PROTOCOLS, CURLPROTO_FTP);\n}\n\nAfter:\ncurl_setopt_array($ch, [\n    CURLOPT_FILE => $out,\n    CURLOPT_FOLLOWLOCATION => true,\n    CURLOPT_TIMEOUT => 600,\n    CURLOPT_CONNECTTIMEOUT => 15,\n    CURLOPT_USERAGENT => 'awz.allxls',\n    CURLOPT_PROTOCOLS => CURLPROTO_HTTPS | CURLPROTO_FTPS,\n]);"
+      },
+      {
+        "file": "lib/maprules.php",
+        "line": "395-396",
+        "type": "Regex Injection",
+        "severity": "medium",
+        "description": "Подозрение: Regex Injection в функции checkOperator(). Параметры aval (значение правила) и aval2 проходят через expandMacros(), который подставляет значения ячеек из импортируемого файла. Затем '$value' передаётся напрямую в preg_match() ($subject). Если оператор правила — 'regex' или 'not_regex', то значение из поля таблицы (через aval в applyAction) тоже проходит expandMacros перед использованием в условии. Злоумышленник может загрузить XLSX/CSV файл с ячейкой, содержащей паттерн регулярного выражения с катастрофическим бэктрекингом (ReDoS), что повесит PHP-процесс при сопоставлении этой строки с другой колонкой той же строки файла. Тип: ReDoS (Denial of Service) через контролируемую строку паттерна.",
+        "recommendation": "Валидировать/экранировать паттерн регулярного выражения перед передачей в preg_match. Использовать preg_quote(), ограничить длину паттерна, добавить pcre.backtrack_limit или таймаут выполнения.",
+        "fix": "Before:\ncase 'regex':       return $value !== '' && (bool)@preg_match($value, $subject);\ncase 'not_regex':   return $value === '' || !(bool)@preg_match($value, $subject);\n\nAfter:\n// В checkOperator():\n$sanitizedPattern = @preg_quote((string)$value, '/');\nif ($sanitizedPattern === null) return false;\ncase 'regex':       return $value !== '' && (bool)@preg_match('/' . $sanitizedPattern . '/', $subject);\ncase 'not_regex':   return $value === '' || !(bool)@preg_match('/' . $sanitizedPattern . '/', $subject);"
       },
       {
         "file": "lib/api/genhook.php",
@@ -50,77 +68,32 @@
       },
       {
         "file": "lib/api/tech.php",
-        "line": "252-253",
-        "type": "SSRF",
+        "line": "41-46",
+        "type": "CSRF",
         "severity": "medium",
-        "description": "Подтверждено: метод downloadUrl() полностью отключает проверку TLS (CURLOPT_SSL_VERIFYPEER => false, CURLOPT_SSL_VERIFYHOST => 0) при скачивании файлов по http/https. Также отсутствует фильтрация протоколов (CURLOPT_PROTOCOLS) — разрешены все, включая gopher/file. Экшн uploadAction принимает параметр url от аутентифицированного пользователя. При наличии прокси из параметров вызова (PROXY) пользователь может направить запрос на internal-ресурсы.",
-        "recommendation": "Убрать принудительное отключение SSL-верификации. Добавить CURLOPT_PROTOCOLS с разрешёнными протоколами.",
-        "fix": "Before:\ncurl_setopt_array($ch, [\n    CURLOPT_FILE => $out,\n    CURLOPT_FOLLOWLOCATION => true,\n    CURLOPT_MAXREDIRS => 5,\n    CURLOPT_TIMEOUT => 300,\n    CURLOPT_CONNECTTIMEOUT => 15,\n    CURLOPT_SSL_VERIFYPEER => false,\n    CURLOPT_SSL_VERIFYHOST => 0,\n    CURLOPT_USERAGENT => 'awz.allxls',\n]);\n\nAfter:\ncurl_setopt_array($ch, [\n    CURLOPT_FILE => $out,\n    CURLOPT_FOLLOWLOCATION => true,\n    CURLOPT_MAXREDIRS => 5,\n    CURLOPT_TIMEOUT => 300,\n    CURLOPT_CONNECTTIMEOUT => 15,\n    CURLOPT_PROTOCOLS => CURLPROTO_HTTPS | CURLPROTO_FTPS,\n    // SSL-верификация по умолчанию включена — не переопределять\n    CURLOPT_USERAGENT => 'awz.allxls',\n]);"
-      },
-      {
-        "file": "lib/helper/profileshelper.php",
-        "line": "669-671, 697-698",
-        "type": "SSRF",
-        "severity": "medium",
-        "description": "Подтверждено: статический метод downloadUrl() отключает проверку TLS двумя путями: 1) Для FTPS-ссылок: CURLOPT_SSL_VERIFYPEER => false и CURLOPT_SSL_VERIFYHOST => 0 (строки 669-671). 2) Для http/https ссылок: те же флаги (строки 697-698). Метод вызывается при актуализации кеша внешнего источника профиля (refreshProfileSource), запускаемом как cron-агентом, так и ручным вызовом через API. Настройка прокси берётся из SETTINGS['PROXY'] профиля — значение, задаваемое пользователем.",
-        "recommendation": "Убрать принудительное отключение SSL-верификации. Разрешить только безопасные протоколы через CURLOPT_PROTOCOLS.",
-        "fix": "Before:\nif (str_starts_with(strtolower($url), 'ftps://')) {\n    curl_setopt($ch, CURLOPT_PROTOCOLS, CURLPROTO_FTPS);\n    curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);\n    curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, 0);\n} else {\n    curl_setopt($ch, CURLOPT_PROTOCOLS, CURLPROTO_FTP);\n}\n\nAfter:\ncurl_setopt_array($ch, [\n    CURLOPT_FILE => $out,\n    CURLOPT_FOLLOWLOCATION => true,\n    CURLOPT_TIMEOUT => 600,\n    CURLOPT_CONNECTTIMEOUT => 15,\n    CURLOPT_USERAGENT => 'awz.allxls',\n    CURLOPT_PROTOCOLS => CURLPROTO_HTTPS | CURLPROTO_FTPS,\n]);"
-      },
-      {
-        "file": "lib/maprules.php",
-        "line": "395-396",
-        "type": "Regex Injection",
-        "severity": "medium",
-        "description": "Подозрение: Regex Injection в функции checkOperator(). Параметры aval (значение правила) и aval2 проходят через expandMacros(), который подставляет значения ячеек из импортируемого файла. Затем '$value' передаётся напрямую в preg_match() ($subject). Если оператор правила — 'regex' или 'not_regex', то значение из поля таблицы (через aval в applyAction) тоже проходит expandMacros перед использованием в условии. Злоумышленник может загрузить XLSX/CSV файл с ячейкой, содержащей паттерн регулярного выражения с катастрофическим бэктрекингом (ReDoS), что повесит PHP-процесс при сопоставлении этой строки с другой колонкой той же строки файла. Тип: ReDoS (Denial of Service) через контролируемую строку паттерна.",
-        "recommendation": "Валидировать/экранировать паттерн регулярного выражения перед передачей в preg_match. Использовать preg_quote(), ограничить длину паттерна, добавить pcre.backtrack_limit или таймаут выполнения.",
-        "fix": "Before:\ncase 'regex':       return $value !== '' && (bool)@preg_match($value, $subject);\ncase 'not_regex':   return $value === '' || !(bool)@preg_match($value, $subject);\n\nAfter:\n// В checkOperator():\n$sanitizedPattern = @preg_quote((string)$value, '/');\nif ($sanitizedPattern === null) return false;\ncase 'regex':       return $value !== '' && (bool)@preg_match('/' . $sanitizedPattern . '/', $subject);\ncase 'not_regex':   return $value === '' || !(bool)@preg_match('/' . $sanitizedPattern . '/', $subject);"
-      },
-      {
-        "file": "lib/api/map.php",
-        "line": "38-40",
-        "type": "Open Redirect",
-        "severity": "low",
-        "description": "Подтверждено: экшн forward контроллера Map имеет пустые prefilters ('prefilters' => []) и возвращает GET-параметр forward_url напрямую в заголовке Location: header('Location: ...'). ProcessBeforeAction пропускает проверку прав для экшна 'forward'. Злоумышленник может сгенерировать ссылку вида ?forward_url=https://evil.com которая перенаправит авторизованного администратора на фишинговый сайт.",
-        "recommendation": "Заменить header('Location: $url') на LocalRedirect(), который автоматически проверяет, что URL начинается с '/' и является локальным. Или явно проверять схему и хост URL перед редиректом.",
-        "fix": "Before:\nheader('Location: ' . $forwardUrl);\ndie();\n\nAfter:\nLocalRedirect($forwardUrl);\ndie();"
-      },
-      {
-        "file": "lib/api/profiles.php",
-        "line": "55-57",
-        "type": "Open Redirect",
-        "severity": "low",
-        "description": "Подтверждено: экшн forward контроллера Profiles имеет пустые prefilters ('prefilters' => []) и обрабатывает GET-параметр forward_url через header('Location: ...'). ProcessBeforeAction специально исключает forward из проверок прав доступа (line 125: if ($name === 'forward') return true). Это позволяет любому аутентифицированному пользователю вызывать фишинговые редиректы.",
-        "recommendation": "Заменить header('Location: $url') на LocalRedirect($url) и добавить явную проверку схемы/хоста URL. Или убрать поддержку внешних URL полностью.",
-        "fix": "Before:\nheader('Location: ' . $forwardUrl);\ndie();\n\nAfter:\n$forwardUrl = trim((string)$forwardUrl);\nif ($forwardUrl && strpos($forwardUrl, '//') !== 0 && !preg_match('#^(https?://|//)#i', $forwardUrl)) {\n    header('Location: ' . $forwardUrl);\n} else {\n    LocalRedirect('/bitrix/admin/awz_allxls_profiles_list.php');\n}\ndie();"
-      },
-      {
-        "file": "lib/api/tech.php",
-        "line": "53-55",
-        "type": "Open Redirect",
-        "severity": "low",
-        "description": "Подтверждено: экшн forward контроллера Tech имеет пустые prefilters ('prefilters' => []). Обрабатывает GET-параметр forward_url через header('Location: ...'). Не проверяет целевой URL на принадлежность локальному домену.",
-        "recommendation": "Заменить header('Location: $url') на LocalRedirect($url).",
-        "fix": "Before:\n'forward'=>[\n    'prefilters' => []\n]\n// ...\nheader('Location: ' . $forwardUrl);\ndie();\n\nAfter:\n'forward'=>[\n    'prefilters' => [\n        new ActionFilter\\Authentication(),\n    ]\n]\n// ...\nLocalRedirect(ltrim($forwardUrl, '/'));\ndie();"
+        "description": "Подтверждено: экшн uploadAction контроллера Tech (awz:allxls.api.tech.upload) не содержит ActionFilter\\Csrf в prefilters. Имеются только Authentication + CloseSession. Экшн инициирует загрузку файла на сервер (multipart или скачивание по URL с сохранением в /upload/awz.allxls/import/) — state-changing операция. Атакующий, имеющий учётную запись оператора с правами загрузки файлов, может заставить другого авторизованного пользователя инициировать загрузку файла через поддельную форму.",
+        "recommendation": "Добавить new ActionFilter\\Csrf() и HttpMethod(POST) в prefilters экшена 'upload'.",
+        "fix": "Before:\n'upload'=>[\n    'prefilters' => [\n        new ActionFilter\\Authentication(),\n        new ActionFilter\\CloseSession(),\n    ]\n],\n\nAfter:\n'upload'=>[\n    'prefilters' => [\n        new ActionFilter\\Authentication(),\n        new ActionFilter\\HttpMethod([ActionFilter\\HttpMethod::METHOD_POST]),\n        new ActionFilter\\Csrf(),\n        new ActionFilter\\CloseSession(),\n    ]\n],"
       }
     ],
-    "summary": "Обнаружено 11 уязвимостей в 9 файлах при анализе 176 файлов модуля. Максимальная severity: high.\n\nПо сравнению со сканом v1.1.1 (10 уязвимостей):\n- Все 10 прежних находок подтверждены актуальными в текущем коде: переработка lib/tables, lib/cron/runner.php, lib/handlers.php, lib/api и installer не затронула механизмы защиты (prefilters контроллеров остались без CSRF, SSL-флаги отключены, Open Redirect через header('Location') сохранён).\n- Добавлена 1 новая находка: Regex Injection в lib/maprules.php:395-396 — параметр aval из правил обработки (раскрываемый макросами из ячеек импортируемого файла) передаётся без санитизации в preg_match(), что позволяет запустить ReDoS-атаку через специально оформленный файл импорта.\n- eval в lib/maprules.php:665 остаётся подтверждённым безопасным: выражение фильтруется строгим whitelist-регулярным выражением /^[0-9\\s\\+\\-\\*\\/\\(\\)\\.]+$/, допускающим только безопасные символы арифметики.\n- Новые entry points: cron/run.php (CLI-only守卫, безопасная обработка аргументов), Chain\\Stats и Pimport\\Stats (базовые классы без пользовательских источников данных) — не содержат уязвимостей.\n- Распределение: 6x CSRF (medium), 1x CSRF (high), 2x SSRF/MITM (medium), 1x Regex Injection (medium), 3x Open Redirect (low).",
+    "summary": "Пере-аудит модуля перед релизом 1.1.3: 8 уязвимостей в 7 файлах, все ранее известны и подтверждены по текущему коду (3 прошлых finding'а Open Redirect на недоступные forward-эндпоинты не воспроизводятся и исключены). Максимальная severity: medium после BUS-триажа.",
     "scannedFiles": 176,
     "riskLevel": "high",
     "auditedFiles": [
-      "lib/api/tech.php",
-      "lib/api/pimport.php",
-      "lib/api/genhook.php",
-      "lib/api/profiles.php",
-      "lib/api/pexport.php",
-      "lib/api/map.php",
-      "lib/helper/profileshelper.php",
-      "lib/maprules.php",
-      "install/components/allxls.config.permissions/ajax.php",
-      "lib/cron/runner.php",
+      "include.php",
       "lib/handlers.php",
+      "lib/maprules.php",
+      "lib/api/map.php",
+      "lib/api/profiles.php",
+      "lib/api/pimport.php",
+      "lib/api/pexport.php",
+      "lib/api/tech.php",
+      "lib/api/genhook.php",
       "lib/api/chain/stats.php",
       "lib/api/pimport/stats.php",
-      "install/index.php",
+      "lib/helper/profileshelper.php",
+      "admin/profiles_edit.php",
+      "admin/sections_edit.php",
       "cron/run.php"
     ]
   }

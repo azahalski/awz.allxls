@@ -5,13 +5,13 @@
   },
   "current_state": {
     "status": "needs_review",
-    "last_run_id": "awz.allxls-1796592577",
+    "last_run_id": "awz.allxls-1796605854",
     "archive_sha256": null,
     "open_findings": 0,
     "blocking_findings_open": 0,
     "false_positive_findings": 0,
-    "accepted_risk_findings": 11,
-    "fixed_findings": 42,
+    "accepted_risk_findings": 8,
+    "fixed_findings": 45,
     "removed_findings": 1,
     "total_findings": 54
   },
@@ -173,6 +173,23 @@
         "still_open_findings": 0,
         "reopened_findings": 0,
         "resolved_since_previous_run": 10
+      }
+    },
+    {
+      "run_id": "awz.allxls-1796605854",
+      "created_at": "2026-12-06T22:15:54+00:00",
+      "archive_sha256": null,
+      "scanner_request_id": "awz.allxls-1796605854",
+      "input_summary": "Пере-аудит модуля перед релизом 1.1.3: 8 уязвимостей в 7 файлах, все ранее известны и подтверждены по текущему коду (3 прошлых finding'а Open Redirect на недоступные forward-эндпоинты не воспроизводятся и исключены). Максимальная severity: medium после BUS-триажа.",
+      "summary": {
+        "current_scan_findings": 8,
+        "severity_counts": {
+          "medium": 8
+        },
+        "new_findings": 0,
+        "still_open_findings": 8,
+        "reopened_findings": 0,
+        "resolved_since_previous_run": 3
       }
     }
   ],
@@ -3217,7 +3234,7 @@
       "severity": "medium",
       "status": "accepted_risk",
       "first_seen_run_id": "awz.allxls-1796592577",
-      "last_seen_run_id": "awz.allxls-1796592577",
+      "last_seen_run_id": "awz.allxls-1796605854",
       "resolved_run_id": null,
       "original_location": {
         "file": "lib/api/pimport.php",
@@ -3272,6 +3289,16 @@
           "status": "accepted_risk",
           "note": "",
           "author": "Andrew Zahalski"
+        },
+        {
+          "run_id": "awz.allxls-1796605854",
+          "event": "detected_again",
+          "at": "2026-12-06T22:15:54+00:00",
+          "location": {
+            "file": "lib/api/pimport.php",
+            "line": "237-246"
+          },
+          "status": "accepted_risk"
         }
       ]
     },
@@ -3282,7 +3309,7 @@
       "severity": "medium",
       "status": "accepted_risk",
       "first_seen_run_id": "awz.allxls-1796592577",
-      "last_seen_run_id": "awz.allxls-1796592577",
+      "last_seen_run_id": "awz.allxls-1796605854",
       "resolved_run_id": null,
       "original_location": {
         "file": "lib/api/tech.php",
@@ -3337,6 +3364,16 @@
           "status": "accepted_risk",
           "note": "",
           "author": "Andrew Zahalski"
+        },
+        {
+          "run_id": "awz.allxls-1796605854",
+          "event": "detected_again",
+          "at": "2026-12-06T22:15:54+00:00",
+          "location": {
+            "file": "lib/api/tech.php",
+            "line": "41-46"
+          },
+          "status": "accepted_risk"
         }
       ]
     },
@@ -3347,7 +3384,7 @@
       "severity": "medium",
       "status": "accepted_risk",
       "first_seen_run_id": "awz.allxls-1796592577",
-      "last_seen_run_id": "awz.allxls-1796592577",
+      "last_seen_run_id": "awz.allxls-1796605854",
       "resolved_run_id": null,
       "original_location": {
         "file": "lib/api/genhook.php",
@@ -3402,6 +3439,16 @@
           "status": "accepted_risk",
           "note": "",
           "author": "Andrew Zahalski"
+        },
+        {
+          "run_id": "awz.allxls-1796605854",
+          "event": "detected_again",
+          "at": "2026-12-06T22:15:54+00:00",
+          "location": {
+            "file": "lib/api/genhook.php",
+            "line": "24-35"
+          },
+          "status": "accepted_risk"
         }
       ]
     },
@@ -3412,7 +3459,7 @@
       "severity": "medium",
       "status": "accepted_risk",
       "first_seen_run_id": "awz.allxls-1796592577",
-      "last_seen_run_id": "awz.allxls-1796592577",
+      "last_seen_run_id": "awz.allxls-1796605854",
       "resolved_run_id": null,
       "original_location": {
         "file": "lib/api/profiles.php",
@@ -3467,6 +3514,16 @@
           "status": "accepted_risk",
           "note": "",
           "author": "Andrew Zahalski"
+        },
+        {
+          "run_id": "awz.allxls-1796605854",
+          "event": "detected_again",
+          "at": "2026-12-06T22:15:54+00:00",
+          "location": {
+            "file": "lib/api/profiles.php",
+            "line": "46-99"
+          },
+          "status": "accepted_risk"
         }
       ]
     },
@@ -3477,7 +3534,7 @@
       "severity": "medium",
       "status": "accepted_risk",
       "first_seen_run_id": "awz.allxls-1796592577",
-      "last_seen_run_id": "awz.allxls-1796592577",
+      "last_seen_run_id": "awz.allxls-1796605854",
       "resolved_run_id": null,
       "original_location": {
         "file": "lib/api/pexport.php",
@@ -3532,6 +3589,16 @@
           "status": "accepted_risk",
           "note": "",
           "author": "Andrew Zahalski"
+        },
+        {
+          "run_id": "awz.allxls-1796605854",
+          "event": "detected_again",
+          "at": "2026-12-06T22:15:54+00:00",
+          "location": {
+            "file": "lib/api/pexport.php",
+            "line": "241-268"
+          },
+          "status": "accepted_risk"
         }
       ]
     },
@@ -3542,7 +3609,7 @@
       "severity": "medium",
       "status": "accepted_risk",
       "first_seen_run_id": "awz.allxls-1796592577",
-      "last_seen_run_id": "awz.allxls-1796592577",
+      "last_seen_run_id": "awz.allxls-1796605854",
       "resolved_run_id": null,
       "original_location": {
         "file": "lib/api/tech.php",
@@ -3597,6 +3664,16 @@
           "status": "accepted_risk",
           "note": "",
           "author": "Andrew Zahalski"
+        },
+        {
+          "run_id": "awz.allxls-1796605854",
+          "event": "detected_again",
+          "at": "2026-12-06T22:15:54+00:00",
+          "location": {
+            "file": "lib/api/tech.php",
+            "line": "252-253"
+          },
+          "status": "accepted_risk"
         }
       ]
     },
@@ -3607,7 +3684,7 @@
       "severity": "medium",
       "status": "accepted_risk",
       "first_seen_run_id": "awz.allxls-1796592577",
-      "last_seen_run_id": "awz.allxls-1796592577",
+      "last_seen_run_id": "awz.allxls-1796605854",
       "resolved_run_id": null,
       "original_location": {
         "file": "lib/helper/profileshelper.php",
@@ -3662,6 +3739,16 @@
           "status": "accepted_risk",
           "note": "",
           "author": "Andrew Zahalski"
+        },
+        {
+          "run_id": "awz.allxls-1796605854",
+          "event": "detected_again",
+          "at": "2026-12-06T22:15:54+00:00",
+          "location": {
+            "file": "lib/helper/profileshelper.php",
+            "line": "669-671, 697-698"
+          },
+          "status": "accepted_risk"
         }
       ]
     },
@@ -3672,7 +3759,7 @@
       "severity": "medium",
       "status": "accepted_risk",
       "first_seen_run_id": "awz.allxls-1796592577",
-      "last_seen_run_id": "awz.allxls-1796592577",
+      "last_seen_run_id": "awz.allxls-1796605854",
       "resolved_run_id": null,
       "original_location": {
         "file": "lib/maprules.php",
@@ -3727,6 +3814,16 @@
           "status": "accepted_risk",
           "note": "",
           "author": "Andrew Zahalski"
+        },
+        {
+          "run_id": "awz.allxls-1796605854",
+          "event": "detected_again",
+          "at": "2026-12-06T22:15:54+00:00",
+          "location": {
+            "file": "lib/maprules.php",
+            "line": "395-396"
+          },
+          "status": "accepted_risk"
         }
       ]
     },
@@ -3735,18 +3832,15 @@
       "fingerprint": "dcfaebd99b388956835acb7b05332795",
       "type": "Open Redirect",
       "severity": "medium",
-      "status": "accepted_risk",
+      "status": "fixed",
       "first_seen_run_id": "awz.allxls-1796592577",
       "last_seen_run_id": "awz.allxls-1796592577",
-      "resolved_run_id": null,
+      "resolved_run_id": "awz.allxls-1796605854",
       "original_location": {
         "file": "lib/api/map.php",
         "line": "38-40"
       },
-      "current_location": {
-        "file": "lib/api/map.php",
-        "line": "38-40"
-      },
+      "current_location": null,
       "latest_vulnerability": {
         "file": "lib/api/map.php",
         "line": "38-40",
@@ -3792,26 +3886,34 @@
           "status": "accepted_risk",
           "note": "",
           "author": "Andrew Zahalski"
+        },
+        {
+          "run_id": "awz.allxls-1796605854",
+          "event": "resolved",
+          "at": "2026-12-06T22:15:54+00:00",
+          "status": "fixed"
         }
-      ]
+      ],
+      "resolution": {
+        "type": "not_reproduced_after_rescan",
+        "resolved_in_run": "awz.allxls-1796605854",
+        "reason": "The reviewed scan no longer reports a matching finding for the current archive."
+      }
     },
     {
       "journal_finding_id": "JF-00053",
       "fingerprint": "206b8805958dcde4712c0ffd765b551b",
       "type": "Open Redirect",
       "severity": "medium",
-      "status": "accepted_risk",
+      "status": "fixed",
       "first_seen_run_id": "awz.allxls-1796592577",
       "last_seen_run_id": "awz.allxls-1796592577",
-      "resolved_run_id": null,
+      "resolved_run_id": "awz.allxls-1796605854",
       "original_location": {
         "file": "lib/api/profiles.php",
         "line": "55-57"
       },
-      "current_location": {
-        "file": "lib/api/profiles.php",
-        "line": "55-57"
-      },
+      "current_location": null,
       "latest_vulnerability": {
         "file": "lib/api/profiles.php",
         "line": "55-57",
@@ -3857,26 +3959,34 @@
           "status": "accepted_risk",
           "note": "",
           "author": "Andrew Zahalski"
+        },
+        {
+          "run_id": "awz.allxls-1796605854",
+          "event": "resolved",
+          "at": "2026-12-06T22:15:54+00:00",
+          "status": "fixed"
         }
-      ]
+      ],
+      "resolution": {
+        "type": "not_reproduced_after_rescan",
+        "resolved_in_run": "awz.allxls-1796605854",
+        "reason": "The reviewed scan no longer reports a matching finding for the current archive."
+      }
     },
     {
       "journal_finding_id": "JF-00054",
       "fingerprint": "e1c7f07ca2b1a34385d8a3977cd32ff1",
       "type": "Open Redirect",
       "severity": "medium",
-      "status": "accepted_risk",
+      "status": "fixed",
       "first_seen_run_id": "awz.allxls-1796592577",
       "last_seen_run_id": "awz.allxls-1796592577",
-      "resolved_run_id": null,
+      "resolved_run_id": "awz.allxls-1796605854",
       "original_location": {
         "file": "lib/api/tech.php",
         "line": "53-55"
       },
-      "current_location": {
-        "file": "lib/api/tech.php",
-        "line": "53-55"
-      },
+      "current_location": null,
       "latest_vulnerability": {
         "file": "lib/api/tech.php",
         "line": "53-55",
@@ -3922,8 +4032,19 @@
           "status": "accepted_risk",
           "note": "",
           "author": "Andrew Zahalski"
+        },
+        {
+          "run_id": "awz.allxls-1796605854",
+          "event": "resolved",
+          "at": "2026-12-06T22:15:54+00:00",
+          "status": "fixed"
         }
-      ]
+      ],
+      "resolution": {
+        "type": "not_reproduced_after_rescan",
+        "resolved_in_run": "awz.allxls-1796605854",
+        "reason": "The reviewed scan no longer reports a matching finding for the current archive."
+      }
     }
   ]
 }
