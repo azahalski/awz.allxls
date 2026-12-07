@@ -1,4 +1,4 @@
-﻿<?php
+<?php
 $MESS['AWZ_ALLXLS_S_PROFILES_EDIT_TITLE'] = 'Профиль экспорта/импорта';
 $MESS['AWZ_ALLXLS_S_PROFILES_EDIT_STEP1_NEW'] = 'Создание профиля — этап 1';
 $MESS['AWZ_ALLXLS_S_PROFILES_EDIT_STEP1_EDIT'] = 'Профиль — основные параметры';
