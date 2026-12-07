@@ -412,8 +412,13 @@ class Pimport extends Chain\Rules {
         while (true) {
             // защитный запас: не начинаем обработку строки, если до конца хита
             // осталось слишком мало времени — иначе обрыв посреди строки
-            // даст элемент без хеша (дубль на следующем прогоне)
-            $margin = 2.0;
+            // даст элемент без хеша (дубль на следующем прогоне).
+            // Запас должен перекрывать не только сохранение состояния, но и
+            // внешние «убийцы» процесса (FPM request_terminate_timeout,
+            // systemd TimeoutSec и т.п.), убивающие PHP на жесткой границе
+            // раньше, чем set_time_limit: хит обязан закончиться заметно
+            // раньше лимита. Запас — не менее 10% от лимита хита
+            $margin = max(15.0, $hitTimeLimit * 0.1);
             if ($hitTimeLimit > 0 && (microtime(true) - $hitStart) >= ($hitTimeLimit - $margin)) break;
 
             if ($this->finishPhase) {
@@ -427,6 +432,12 @@ class Pimport extends Chain\Rules {
                 $step = $this->finishStep($id, $logErrors, $stepDeadline);
                 if ($step === null) {
                     $this->flushTouchQueue();
+                    // история хитов: фиксация упавшего шага (иначе в журнале
+                    // остается «нулевка» со статусом ok без понятной причины)
+                    RunHitTable::logHitEnd(
+                        $hitLog['id'], 0, 0, count($this->getErrors()), false,
+                        $this->errorSummary(), true
+                    );
                     return null;
                 }
                 $last = $step;
@@ -439,6 +450,12 @@ class Pimport extends Chain\Rules {
             if ($step === null) {
                 // ошибка шага (addError уже вызвана)
                 $this->flushTouchQueue();
+                // история хитов: фиксация упавшего шага (иначе в журнале
+                // остается «нулевка» со статусом ok без понятной причины)
+                RunHitTable::logHitEnd(
+                    $hitLog['id'], 0, 0, count($this->getErrors()), false,
+                    $this->errorSummary(), true
+                );
                 return null;
             }
             $last = $step;
@@ -601,6 +618,19 @@ class Pimport extends Chain\Rules {
         );
 
         return $last;
+    }
+
+    /**
+     * Сводка ошибок контроллера одной строкой (для журнала хитов).
+     * @return string
+     */
+    protected function errorSummary(): string
+    {
+        $parts = [];
+        foreach ($this->getErrors() as $error) {
+            $parts[] = $error->getMessage().' ['.$error->getCode().']';
+        }
+        return mb_substr(implode('; ', array_unique($parts)), 0, 250);
     }
 
     /**
@@ -4812,7 +4842,27 @@ class Pimport extends Chain\Rules {
     protected function commitXmlPos(string $sheetName): void
     {
         if ($this->xmlPosSheet === $sheetName) {
-            $this->xmlPosMap[$sheetName] = $this->xmlPosPending;
+            $old = (int)($this->xmlPosMap[$sheetName] ?? 0);
+            $new = (int)$this->xmlPosPending;
+            if ($new > 0 && $old > 0 && $new < $old) {
+                // откат байтового курсора назад внутри прогона — чтение
+                // пройдет уже обработанный диапазон файла заново (дедуп
+                // защищает данные, но время теряется). Фиксируется всегда:
+                // это признак ошибки лексера конца элемента (scanItemEnd)
+                \Awz\Allxls\Logger::warning(
+                    'XML-курсор откатился назад — чтение пойдет по уже пройденному диапазону файла',
+                    [
+                        'sheet' => $sheetName,
+                        'old_pos' => $old,
+                        'new_pos' => $new,
+                        'rewind_bytes' => $old - $new,
+                    ]
+                );
+            }
+            // курсор коммитится только вперед: откат (новый < старый) означает
+            // ошибку лексера конца элемента — оставляем предыдущую позицию
+            // (элемент будет перечитан с нее, дедуп по хешу не даст дубля)
+            $this->xmlPosMap[$sheetName] = max($old, $new);
         }
     }
 

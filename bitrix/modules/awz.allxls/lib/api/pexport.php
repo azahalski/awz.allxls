@@ -1296,7 +1296,10 @@ class Pexport extends \Bitrix\Main\Engine\Controller {
         }
 
         $profile = $this->getProfile($id);
-        if ($profile === null) return null;
+        if ($profile === null) {
+            RunHitTable::logHitEnd($hitLog['id'], 0, 0, count($this->getErrors()), false, $this->errorSummary(), true);
+            return null;
+        }
 
         $settings = $profile['SETTINGS'] ?? null;
         if (!is_array($settings)) $settings = [];
@@ -1308,6 +1311,7 @@ class Pexport extends \Bitrix\Main\Engine\Controller {
             $this->addError(new \Bitrix\Main\Error(
                 Loc::getMessage('AWZ_ALLXLS_API_PEXPORT_SHEETS_EMPTY'), 'SHEETS_EMPTY'
             ));
+            RunHitTable::logHitEnd($hitLog['id'], 0, 0, count($this->getErrors()), false, $this->errorSummary(), true);
             return null;
         }
         $destTypeCheck = (string)($settings['DEST_TYPE'] ?? '');
@@ -1317,12 +1321,14 @@ class Pexport extends \Bitrix\Main\Engine\Controller {
                     Loc::getMessage('AWZ_ALLXLS_API_PEXPORT_ORM_FILE_EMPTY')
                         ?: 'Укажите файл ORM-сущности в настройках профиля', 'ORM_FILE_EMPTY'
                 ));
+                RunHitTable::logHitEnd($hitLog['id'], 0, 0, count($this->getErrors()), false, $this->errorSummary(), true);
                 return null;
             }
         } elseif ($entityId <= 0) {
             $this->addError(new \Bitrix\Main\Error(
                 Loc::getMessage('AWZ_ALLXLS_API_PEXPORT_IBLOCK_EMPTY'), 'IBLOCK_EMPTY'
             ));
+            RunHitTable::logHitEnd($hitLog['id'], 0, 0, count($this->getErrors()), false, $this->errorSummary(), true);
             return null;
         }
 
@@ -1529,7 +1535,16 @@ class Pexport extends \Bitrix\Main\Engine\Controller {
                 ]);
             }
 
-            while ((microtime(true) - $hitStart) < $hitTimeLimit) {
+            // защитный запас перед новым элементом: не начинаем обработку,
+            // если до конца хита осталось мало времени — обработка одного
+            // элемента (поиск + сборка + запись) может занять десятки секунд,
+            // а внешние «убийцы» процесса (FPM request_terminate_timeout,
+            // systemd TimeoutSec) убивают PHP на жесткой границе раньше, чем
+            // set_time_limit: хит обязан закончиться заметно раньше лимита
+            // (финальное сохранение файла выгрузки должно успеть)
+            // запас — не менее 10% от лимита хита
+            $hitMargin = max(15.0, $hitTimeLimit * 0.1);
+            while ((microtime(true) - $hitStart) < ($hitTimeLimit - $hitMargin)) {
                 if ($sheetIdx >= count($sheets)) {
                     $done = true;
                     break;
@@ -2419,8 +2434,24 @@ class Pexport extends \Bitrix\Main\Engine\Controller {
                 ]);
             }
             $this->addError(new \Bitrix\Main\Error($e->getMessage(), 'EXCEPTION'));
+            // история хитов: фиксация упавшего шага (иначе в журнале
+            // остается «нулевка» со статусом ok без понятной причины)
+            RunHitTable::logHitEnd($hitLog['id'], 0, 0, 1, false, mb_substr($e->getMessage(), 0, 250), true);
             return null;
         }
+    }
+
+    /**
+     * Сводка ошибок контроллера одной строкой (для журнала хитов).
+     * @return string
+     */
+    protected function errorSummary(): string
+    {
+        $parts = [];
+        foreach ($this->getErrors() as $error) {
+            $parts[] = $error->getMessage().' ['.$error->getCode().']';
+        }
+        return mb_substr(implode('; ', array_unique($parts)), 0, 250);
     }
 
     /**

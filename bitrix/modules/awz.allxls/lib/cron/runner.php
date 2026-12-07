@@ -497,7 +497,9 @@ class Runner
         // чтобы хит корректно завершился и снял блокировку
         $iniMax = (int)ini_get('max_execution_time');
         if ($iniMax > 0) {
-            $hardCap = max(60, $iniMax - 15);
+            // 10% запаса: хит должен закончиться заметно раньше жесткой
+            // границы (внешние «убийцы» процесса срабатывают на iniMax)
+            $hardCap = max(60, (int)($iniMax * 0.9));
             if ($runTimeLimit <= 0 || $runTimeLimit > $hardCap) {
                 $runTimeLimit = $hardCap;
             }

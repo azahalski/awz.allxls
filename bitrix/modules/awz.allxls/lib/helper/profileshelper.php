@@ -783,6 +783,26 @@ class ProfilesHelper {
             }
         }
 
+        // пока по профилю идет прогон (cron/ручной), кеш не перекачивается:
+        // TTL-обновление посреди многохитового прогона подменяет источник под
+        // ногами (рабочая копия переживает замену, но следующий прогон начнет
+        // чтение по курсору от другого файла). Отсутствие кеша — исключение:
+        // без скачивания прогон вообще не начнется
+        if (!$force && is_file($absCache)) {
+            try {
+                if (\Awz\Allxls\Cron\Runner::isProfileLocked($id)) {
+                    return [
+                        'status' => 'skipped',
+                        'file_path' => $relCache,
+                        'http' => 0,
+                        'message' => 'прогон активен — обновление кеша отложено',
+                    ];
+                }
+            } catch (\Throwable $e) {
+                // класс недоступен — обновляем как раньше
+            }
+        }
+
         $httpCode = 0;
         $tmpPath = $absCache.'.downloading';
         $ok = self::downloadUrl($filePath, $tmpPath, (string)($settings['PROXY'] ?? ''), $httpCode);

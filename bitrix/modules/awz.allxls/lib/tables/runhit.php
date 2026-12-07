@@ -183,7 +183,8 @@ class RunHitTable extends DataManager
         int $processed = 0,
         int $errorsCount = 0,
         bool $done = false,
-        string $message = ''
+        string $message = '',
+        bool $error = false
     ): void {
         if ($id <= 0) {
             Logger::debug('RunHitTable::logHitEnd: нет записи шага (id=0)', [
@@ -203,7 +204,7 @@ class RunHitTable extends DataManager
                 'PROCESSED' => max(0, $processed),
                 'ERRORS_COUNT' => max(0, $errorsCount),
                 'DURATION' => $duration,
-                'STATUS' => $done ? self::STATUS_DONE : self::STATUS_OK,
+                'STATUS' => $error ? self::STATUS_ERROR : ($done ? self::STATUS_DONE : self::STATUS_OK),
                 'MESSAGE' => mb_substr($message, 0, 255),
             ]);
         } catch (\Throwable $e) {
