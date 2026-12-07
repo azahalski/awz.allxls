@@ -5,15 +5,15 @@
   },
   "current_state": {
     "status": "needs_review",
-    "last_run_id": "awz.allxls-1796605854",
+    "last_run_id": "awz.allxls-1796677130",
     "archive_sha256": null,
-    "open_findings": 0,
+    "open_findings": 4,
     "blocking_findings_open": 0,
     "false_positive_findings": 0,
-    "accepted_risk_findings": 8,
-    "fixed_findings": 45,
+    "accepted_risk_findings": 0,
+    "fixed_findings": 53,
     "removed_findings": 1,
-    "total_findings": 54
+    "total_findings": 58
   },
   "runs": [
     {
@@ -190,6 +190,40 @@
         "still_open_findings": 8,
         "reopened_findings": 0,
         "resolved_since_previous_run": 3
+      }
+    },
+    {
+      "run_id": "awz.allxls-1796677130",
+      "created_at": "2026-12-07T18:01:34+00:00",
+      "archive_sha256": null,
+      "scanner_request_id": "awz.allxls-1796677130",
+      "input_summary": "Аудит модуля awz.allxls v1.1.4 выявил 4 уязвимости: eval() в правиле formula (Code Injection), четыре случая отключения проверки TLS сертификатов (SSRF/MITM), а также два action с пустыми prefilters без авторизации (CSRF). Все находки требуют аутентифицированного оператора; неавторизованный вектор отсутствует. Утечки десериализации митигированы allowed_classes=false.",
+      "summary": {
+        "current_scan_findings": 4,
+        "severity_counts": {
+          "medium": 4
+        },
+        "new_findings": 4,
+        "still_open_findings": 0,
+        "reopened_findings": 0,
+        "resolved_since_previous_run": 8
+      }
+    },
+    {
+      "run_id": "awz.allxls-1796677130",
+      "created_at": "2026-12-07T21:12:59+00:00",
+      "archive_sha256": null,
+      "scanner_request_id": "awz.allxls-1796677130",
+      "input_summary": "Аудит модуля awz.allxls v1.1.4 выявил 4 уязвимости: eval() в правиле formula (Code Injection), четыре случая отключения проверки TLS сертификатов (SSRF/MITM), а также два action с пустыми prefilters без авторизации (CSRF). Все находки требуют аутентифицированного оператора; неавторизованный вектор отсутствует. Утечки десериализации митигированы allowed_classes=false.",
+      "summary": {
+        "current_scan_findings": 4,
+        "severity_counts": {
+          "medium": 4
+        },
+        "new_findings": 0,
+        "still_open_findings": 4,
+        "reopened_findings": 0,
+        "resolved_since_previous_run": 0
       }
     }
   ],
@@ -3232,18 +3266,15 @@
       "fingerprint": "c763493d5d6cfa6baaaf57a2b2d76fd6",
       "type": "CSRF",
       "severity": "medium",
-      "status": "accepted_risk",
+      "status": "fixed",
       "first_seen_run_id": "awz.allxls-1796592577",
       "last_seen_run_id": "awz.allxls-1796605854",
-      "resolved_run_id": null,
+      "resolved_run_id": "awz.allxls-1796677130",
       "original_location": {
         "file": "lib/api/pimport.php",
         "line": "237-246"
       },
-      "current_location": {
-        "file": "lib/api/pimport.php",
-        "line": "237-246"
-      },
+      "current_location": null,
       "latest_vulnerability": {
         "file": "lib/api/pimport.php",
         "line": "237-246",
@@ -3299,26 +3330,34 @@
             "line": "237-246"
           },
           "status": "accepted_risk"
+        },
+        {
+          "run_id": "awz.allxls-1796677130",
+          "event": "resolved",
+          "at": "2026-12-07T18:01:34+00:00",
+          "status": "fixed"
         }
-      ]
+      ],
+      "resolution": {
+        "type": "not_reproduced_after_rescan",
+        "resolved_in_run": "awz.allxls-1796677130",
+        "reason": "The reviewed scan no longer reports a matching finding for the current archive."
+      }
     },
     {
       "journal_finding_id": "JF-00045",
       "fingerprint": "231d85832eedf093cd06ae05bf39550e",
       "type": "CSRF",
       "severity": "medium",
-      "status": "accepted_risk",
+      "status": "fixed",
       "first_seen_run_id": "awz.allxls-1796592577",
       "last_seen_run_id": "awz.allxls-1796605854",
-      "resolved_run_id": null,
+      "resolved_run_id": "awz.allxls-1796677130",
       "original_location": {
         "file": "lib/api/tech.php",
         "line": "41-46"
       },
-      "current_location": {
-        "file": "lib/api/tech.php",
-        "line": "41-46"
-      },
+      "current_location": null,
       "latest_vulnerability": {
         "file": "lib/api/tech.php",
         "line": "41-46",
@@ -3374,26 +3413,34 @@
             "line": "41-46"
           },
           "status": "accepted_risk"
+        },
+        {
+          "run_id": "awz.allxls-1796677130",
+          "event": "resolved",
+          "at": "2026-12-07T18:01:34+00:00",
+          "status": "fixed"
         }
-      ]
+      ],
+      "resolution": {
+        "type": "not_reproduced_after_rescan",
+        "resolved_in_run": "awz.allxls-1796677130",
+        "reason": "The reviewed scan no longer reports a matching finding for the current archive."
+      }
     },
     {
       "journal_finding_id": "JF-00046",
       "fingerprint": "12ce08a786386b1d4c43fdcc65bce3f3",
       "type": "CSRF",
       "severity": "medium",
-      "status": "accepted_risk",
+      "status": "fixed",
       "first_seen_run_id": "awz.allxls-1796592577",
       "last_seen_run_id": "awz.allxls-1796605854",
-      "resolved_run_id": null,
+      "resolved_run_id": "awz.allxls-1796677130",
       "original_location": {
         "file": "lib/api/genhook.php",
         "line": "24-35"
       },
-      "current_location": {
-        "file": "lib/api/genhook.php",
-        "line": "24-35"
-      },
+      "current_location": null,
       "latest_vulnerability": {
         "file": "lib/api/genhook.php",
         "line": "24-35",
@@ -3449,26 +3496,34 @@
             "line": "24-35"
           },
           "status": "accepted_risk"
+        },
+        {
+          "run_id": "awz.allxls-1796677130",
+          "event": "resolved",
+          "at": "2026-12-07T18:01:34+00:00",
+          "status": "fixed"
         }
-      ]
+      ],
+      "resolution": {
+        "type": "not_reproduced_after_rescan",
+        "resolved_in_run": "awz.allxls-1796677130",
+        "reason": "The reviewed scan no longer reports a matching finding for the current archive."
+      }
     },
     {
       "journal_finding_id": "JF-00047",
       "fingerprint": "42c9c294f0a61d52a46fea0594c65c98",
       "type": "CSRF",
       "severity": "medium",
-      "status": "accepted_risk",
+      "status": "fixed",
       "first_seen_run_id": "awz.allxls-1796592577",
       "last_seen_run_id": "awz.allxls-1796605854",
-      "resolved_run_id": null,
+      "resolved_run_id": "awz.allxls-1796677130",
       "original_location": {
         "file": "lib/api/profiles.php",
         "line": "46-99"
       },
-      "current_location": {
-        "file": "lib/api/profiles.php",
-        "line": "46-99"
-      },
+      "current_location": null,
       "latest_vulnerability": {
         "file": "lib/api/profiles.php",
         "line": "46-99",
@@ -3524,26 +3579,34 @@
             "line": "46-99"
           },
           "status": "accepted_risk"
+        },
+        {
+          "run_id": "awz.allxls-1796677130",
+          "event": "resolved",
+          "at": "2026-12-07T18:01:34+00:00",
+          "status": "fixed"
         }
-      ]
+      ],
+      "resolution": {
+        "type": "not_reproduced_after_rescan",
+        "resolved_in_run": "awz.allxls-1796677130",
+        "reason": "The reviewed scan no longer reports a matching finding for the current archive."
+      }
     },
     {
       "journal_finding_id": "JF-00048",
       "fingerprint": "69e0eea94186461ed33b592e1668e66e",
       "type": "CSRF",
       "severity": "medium",
-      "status": "accepted_risk",
+      "status": "fixed",
       "first_seen_run_id": "awz.allxls-1796592577",
       "last_seen_run_id": "awz.allxls-1796605854",
-      "resolved_run_id": null,
+      "resolved_run_id": "awz.allxls-1796677130",
       "original_location": {
         "file": "lib/api/pexport.php",
         "line": "241-268"
       },
-      "current_location": {
-        "file": "lib/api/pexport.php",
-        "line": "241-268"
-      },
+      "current_location": null,
       "latest_vulnerability": {
         "file": "lib/api/pexport.php",
         "line": "241-268",
@@ -3599,26 +3662,34 @@
             "line": "241-268"
           },
           "status": "accepted_risk"
+        },
+        {
+          "run_id": "awz.allxls-1796677130",
+          "event": "resolved",
+          "at": "2026-12-07T18:01:34+00:00",
+          "status": "fixed"
         }
-      ]
+      ],
+      "resolution": {
+        "type": "not_reproduced_after_rescan",
+        "resolved_in_run": "awz.allxls-1796677130",
+        "reason": "The reviewed scan no longer reports a matching finding for the current archive."
+      }
     },
     {
       "journal_finding_id": "JF-00049",
       "fingerprint": "1dc4daee12dc5a6f2b5f89ff4901617d",
       "type": "SSRF",
       "severity": "medium",
-      "status": "accepted_risk",
+      "status": "fixed",
       "first_seen_run_id": "awz.allxls-1796592577",
       "last_seen_run_id": "awz.allxls-1796605854",
-      "resolved_run_id": null,
+      "resolved_run_id": "awz.allxls-1796677130",
       "original_location": {
         "file": "lib/api/tech.php",
         "line": "252-253"
       },
-      "current_location": {
-        "file": "lib/api/tech.php",
-        "line": "252-253"
-      },
+      "current_location": null,
       "latest_vulnerability": {
         "file": "lib/api/tech.php",
         "line": "252-253",
@@ -3674,26 +3745,34 @@
             "line": "252-253"
           },
           "status": "accepted_risk"
+        },
+        {
+          "run_id": "awz.allxls-1796677130",
+          "event": "resolved",
+          "at": "2026-12-07T18:01:34+00:00",
+          "status": "fixed"
         }
-      ]
+      ],
+      "resolution": {
+        "type": "not_reproduced_after_rescan",
+        "resolved_in_run": "awz.allxls-1796677130",
+        "reason": "The reviewed scan no longer reports a matching finding for the current archive."
+      }
     },
     {
       "journal_finding_id": "JF-00050",
       "fingerprint": "8f79f56bf5ec7f34484ad74cf599aa42",
       "type": "SSRF",
       "severity": "medium",
-      "status": "accepted_risk",
+      "status": "fixed",
       "first_seen_run_id": "awz.allxls-1796592577",
       "last_seen_run_id": "awz.allxls-1796605854",
-      "resolved_run_id": null,
+      "resolved_run_id": "awz.allxls-1796677130",
       "original_location": {
         "file": "lib/helper/profileshelper.php",
         "line": "669-671, 697-698"
       },
-      "current_location": {
-        "file": "lib/helper/profileshelper.php",
-        "line": "669-671, 697-698"
-      },
+      "current_location": null,
       "latest_vulnerability": {
         "file": "lib/helper/profileshelper.php",
         "line": "669-671, 697-698",
@@ -3749,26 +3828,34 @@
             "line": "669-671, 697-698"
           },
           "status": "accepted_risk"
+        },
+        {
+          "run_id": "awz.allxls-1796677130",
+          "event": "resolved",
+          "at": "2026-12-07T18:01:34+00:00",
+          "status": "fixed"
         }
-      ]
+      ],
+      "resolution": {
+        "type": "not_reproduced_after_rescan",
+        "resolved_in_run": "awz.allxls-1796677130",
+        "reason": "The reviewed scan no longer reports a matching finding for the current archive."
+      }
     },
     {
       "journal_finding_id": "JF-00051",
       "fingerprint": "17e667ba8ebbfa8178868b53cc559d9a",
       "type": "Regex Injection",
       "severity": "medium",
-      "status": "accepted_risk",
+      "status": "fixed",
       "first_seen_run_id": "awz.allxls-1796592577",
       "last_seen_run_id": "awz.allxls-1796605854",
-      "resolved_run_id": null,
+      "resolved_run_id": "awz.allxls-1796677130",
       "original_location": {
         "file": "lib/maprules.php",
         "line": "395-396"
       },
-      "current_location": {
-        "file": "lib/maprules.php",
-        "line": "395-396"
-      },
+      "current_location": null,
       "latest_vulnerability": {
         "file": "lib/maprules.php",
         "line": "395-396",
@@ -3824,8 +3911,19 @@
             "line": "395-396"
           },
           "status": "accepted_risk"
+        },
+        {
+          "run_id": "awz.allxls-1796677130",
+          "event": "resolved",
+          "at": "2026-12-07T18:01:34+00:00",
+          "status": "fixed"
         }
-      ]
+      ],
+      "resolution": {
+        "type": "not_reproduced_after_rescan",
+        "resolved_in_run": "awz.allxls-1796677130",
+        "reason": "The reviewed scan no longer reports a matching finding for the current archive."
+      }
     },
     {
       "journal_finding_id": "JF-00052",
@@ -4045,6 +4143,250 @@
         "resolved_in_run": "awz.allxls-1796605854",
         "reason": "The reviewed scan no longer reports a matching finding for the current archive."
       }
+    },
+    {
+      "journal_finding_id": "JF-00055",
+      "fingerprint": "e043d4c25737d18ae22b2ffca4f7730c",
+      "type": "Code Injection",
+      "severity": "medium",
+      "status": "open",
+      "first_seen_run_id": "awz.allxls-1796677130",
+      "last_seen_run_id": "awz.allxls-1796677130",
+      "resolved_run_id": null,
+      "original_location": {
+        "file": "lib/maprules.php",
+        "line": "665"
+      },
+      "current_location": {
+        "file": "lib/maprules.php",
+        "line": "665"
+      },
+      "latest_vulnerability": {
+        "file": "lib/maprules.php",
+        "line": "665",
+        "type": "Code Injection",
+        "severity": "medium",
+        "description": "Подтверждена Code Injection через eval() в методе MapRules::formula(). Формула берётся из ACTION_VALUE правила преобразования пользователя на этапе 3 настройки профиля. Строка формулы раскрывается макросами (#VALUE#, #COL_*#) и затем передаётся в eval('return (float)(EXPR);'). Хотя regex /^[0-9\\s\\+\\-\\*\\/\\(\\)\\.\\,]+$/ ограничивает набор допустимых символов только цифрами и арифметическими операторами, сам факт использования eval делает данный паттерн опасным. Эксплуатация требует authenticated operator с EDIT-правами на импорт-профиль. Риск практической эксплуатации ограничен строгим whitelist-паттерном: результат всегда coercible к float, но потенциально возможны ошибки выполнения или утечка данных через ошибку.",
+        "recommendation": "Заменить eval() на безопасный математический парсер выражений (например shunting-yard алгоритм или библиотеку nikic/PHP-expr-parser). При невозможности замены — добавить логирование всех вызовов формул и мониторинг.",
+        "fix": "<?php\n// lib/maprules.php:662-670\nprotected static function formula(string $formula, string $value, string $entityValue, array $rowValues, array $options): string\n{\n    $expr = self::expandMacros($formula, $value, $rowValues, $options);\n    $expr = str_replace('#ENTITY#', (string)(float)$entityValue, $expr);\n    if (!preg_match('/^[0-9\\s\\+\\-\\*\\/\\(\\)\\.\\,]+$/', $expr)) {\n        return $value;\n    }\n    $expr = str_replace(',', '.', $expr);\n    // Безопасная замена eval: использовать бумажный калькулятор\n    try {\n        $result = self::evalArithmetic($expr);\n    } catch (\\Throwable $e) {\n        return $value;\n    }\n    if (!is_finite($result)) return $value;\n    return (string)$result;\n}\nprotected static function evalArithmetic(string $expr): float\n{\n    // Shunting-yard для +,-,*,/,() + десятичные числа\n    // ...реализация...\n}",
+        "reviewed": {
+          "oldSeverity": "medium",
+          "newSeverity": "medium",
+          "changed": false,
+          "category": "kept-as-reported",
+          "versionScope": "current",
+          "version": "current",
+          "currentVersionRelevance": "present-in-current-scan",
+          "action": "fix",
+          "confidence": "medium",
+          "rationale": "Severity left unchanged after review; no stronger Bitrix/BUS-specific downgrade condition was identified from the journal text alone."
+        }
+      },
+      "events": [
+        {
+          "run_id": "awz.allxls-1796677130",
+          "event": "detected",
+          "at": "2026-12-07T18:01:34+00:00",
+          "location": {
+            "file": "lib/maprules.php",
+            "line": "665"
+          },
+          "status": "open"
+        },
+        {
+          "run_id": "awz.allxls-1796677130",
+          "event": "detected_again",
+          "at": "2026-12-07T21:12:59+00:00",
+          "location": {
+            "file": "lib/maprules.php",
+            "line": "665"
+          },
+          "status": "open"
+        }
+      ]
+    },
+    {
+      "journal_finding_id": "JF-00056",
+      "fingerprint": "18bca1d4d89d0e83e35a418ce52325c4",
+      "type": "SSRF",
+      "severity": "medium",
+      "status": "open",
+      "first_seen_run_id": "awz.allxls-1796677130",
+      "last_seen_run_id": "awz.allxls-1796677130",
+      "resolved_run_id": null,
+      "original_location": {
+        "file": "lib/api/tech.php",
+        "line": "252"
+      },
+      "current_location": {
+        "file": "lib/api/tech.php",
+        "line": "252"
+      },
+      "latest_vulnerability": {
+        "file": "lib/api/tech.php",
+        "line": "252",
+        "type": "SSRF",
+        "severity": "medium",
+        "description": "Подтверждённая SSRF/MITM: метод downloadUrl() отключает проверку TLS (CURLOPT_SSL_VERIFYPEER => false, CURLOPT_SSL_VERIFYHOST => 0) при скачивании файлов по внешним ссылкам. URL контролируется authenticated оператором через настройки профиля. В сочетании с CURLOPT_FOLLOWLOCATION => true (следует за редиректами) и отсутствием ограничений на хосты возможен доступ к internal-ресурсам (127.0.0.1, metadata-эндпоинты облаков) и MITM-атаке. Проxy URL также передается из настроек и используется напрямую (строка 257-258).",
+        "recommendation": "Включить верификацию TLS (убрать SSL_VERIFYPEER/SSL_VERIFYHOST FALSE). Добавить allowlist разрешённых схем (http/https) и запрет приватных диапазонов IP. Для proxy — санитизация и проверка.",
+        "fix": "<?php\n// lib/api/tech.php — downloadUrl(), убрать строки 252-253:\n// CURLOPT_SSL_VERIFYPEER => false,\n// CURLOPT_SSL_VERIFYHOST => 0,\n// Или заменить на:\n'Allow': ['http', 'https'],\n// Реализовать проверку IP после DNS-resolve для защиты от SSRF",
+        "reviewed": {
+          "oldSeverity": "medium",
+          "newSeverity": "medium",
+          "changed": false,
+          "category": "kept-as-reported",
+          "versionScope": "current",
+          "version": "current",
+          "currentVersionRelevance": "present-in-current-scan",
+          "action": "fix",
+          "confidence": "medium",
+          "rationale": "Severity left unchanged after review; no stronger Bitrix/BUS-specific downgrade condition was identified from the journal text alone."
+        }
+      },
+      "events": [
+        {
+          "run_id": "awz.allxls-1796677130",
+          "event": "detected",
+          "at": "2026-12-07T18:01:34+00:00",
+          "location": {
+            "file": "lib/api/tech.php",
+            "line": "252"
+          },
+          "status": "open"
+        },
+        {
+          "run_id": "awz.allxls-1796677130",
+          "event": "detected_again",
+          "at": "2026-12-07T21:12:59+00:00",
+          "location": {
+            "file": "lib/api/tech.php",
+            "line": "252"
+          },
+          "status": "open"
+        }
+      ]
+    },
+    {
+      "journal_finding_id": "JF-00057",
+      "fingerprint": "08d68dc2bc23ddb69794c930b7b5d514",
+      "type": "SSRF",
+      "severity": "medium",
+      "status": "open",
+      "first_seen_run_id": "awz.allxls-1796677130",
+      "last_seen_run_id": "awz.allxls-1796677130",
+      "resolved_run_id": null,
+      "original_location": {
+        "file": "lib/helper/profileshelper.php",
+        "line": "670"
+      },
+      "current_location": {
+        "file": "lib/helper/profileshelper.php",
+        "line": "670"
+      },
+      "latest_vulnerability": {
+        "file": "lib/helper/profileshelper.php",
+        "line": "670",
+        "type": "SSRF",
+        "severity": "medium",
+        "description": "Подтверждённая SSRF/MITM: ProfilesHelper::downloadUrl() отключает верификацию TLS (CURLOPT_SSL_VERIFYPEER => false, CURLOPT_SSL_VERIFYHOST => 0) как для HTTPS (строки 697-698), так и для FTPS (строки 670-671). Функция используется для скачивания внешних источников профилей (актуализация кеша). URL прокси берётся из настроек профиля. CVE-подобный вектор: MITM перехватывает файл импорта, подменяя данные.",
+        "recommendation": "Для HTTPS включить стандартную TLS-верификацию. Для FTPS можно оставить отключение (FTP-серверы часто используют самоподписанные сертификаты), но документировать это решение как исключение. В целом — реализовать allowlist хостов для исходящих запросов.",
+        "fix": "<?php\n// lib/helper/profileshelper.php — HTTPS-ветка (строки 697-698):\n// Убрать:\n// CURLOPT_SSL_VERIFYPEER => false,\n// CURLOPT_SSL_VERIFYHOST => 0,",
+        "reviewed": {
+          "oldSeverity": "medium",
+          "newSeverity": "medium",
+          "changed": false,
+          "category": "kept-as-reported",
+          "versionScope": "current",
+          "version": "current",
+          "currentVersionRelevance": "present-in-current-scan",
+          "action": "fix",
+          "confidence": "medium",
+          "rationale": "Severity left unchanged after review; no stronger Bitrix/BUS-specific downgrade condition was identified from the journal text alone."
+        }
+      },
+      "events": [
+        {
+          "run_id": "awz.allxls-1796677130",
+          "event": "detected",
+          "at": "2026-12-07T18:01:34+00:00",
+          "location": {
+            "file": "lib/helper/profileshelper.php",
+            "line": "670"
+          },
+          "status": "open"
+        },
+        {
+          "run_id": "awz.allxls-1796677130",
+          "event": "detected_again",
+          "at": "2026-12-07T21:12:59+00:00",
+          "location": {
+            "file": "lib/helper/profileshelper.php",
+            "line": "670"
+          },
+          "status": "open"
+        }
+      ]
+    },
+    {
+      "journal_finding_id": "JF-00058",
+      "fingerprint": "2fdd66e46be06498a64453e74bf941b9",
+      "type": "CSRF",
+      "severity": "medium",
+      "status": "open",
+      "first_seen_run_id": "awz.allxls-1796677130",
+      "last_seen_run_id": "awz.allxls-1796677130",
+      "resolved_run_id": null,
+      "original_location": {
+        "file": "lib/api/tech.php",
+        "line": "54"
+      },
+      "current_location": {
+        "file": "lib/api/tech.php",
+        "line": "54"
+      },
+      "latest_vulnerability": {
+        "file": "lib/api/tech.php",
+        "line": "54",
+        "type": "CSRF",
+        "severity": "medium",
+        "description": "Подозрение: action 'forward' контроллера Tech имеет 'prefilters' => [] — полностью отключены Authentication и CSRF-защита. Аналогично map.php (строка 39) и profiles.php (строка 56). forward-action в tech.php возвращает null без выполнения логики (пустая заглушка). Вероятно используется для health-check/CORS preflight. map.php.forward также защищён processBeforeAction, который сразу возвращает true без действий. CSRF-риск минимален, но архитектурно небезопасен.",
+        "recommendation": "Добавить HttpMethod(GET|HEAD) фильтр вместо пустого prefilters для явного ограничения методов. Документировать назначение forward-action.",
+        "fix": "<?php\n// lib/api/tech.php — configureActions:\n'forward'=>[\n    'prefilters' => [\n        new \\Bitrix\\Main\\Engine\\ActionFilter\\HttpMethod([\n            \\Bitrix\\Main\\Engine\\ActionFilter\\HttpMethod::METHOD_GET,\n        ]),\n    ]\n]",
+        "reviewed": {
+          "oldSeverity": "low",
+          "newSeverity": "medium",
+          "changed": true,
+          "category": "csrf-state-change",
+          "versionScope": "current",
+          "version": "current",
+          "currentVersionRelevance": "present-in-current-scan",
+          "action": "add-sessid-and-owner-checks",
+          "confidence": "medium",
+          "rationale": "Kept as medium because the finding describes state change without check_bitrix_sessid; raise only if cross-user deletion or higher-impact state change is confirmed."
+        }
+      },
+      "events": [
+        {
+          "run_id": "awz.allxls-1796677130",
+          "event": "detected",
+          "at": "2026-12-07T18:01:34+00:00",
+          "location": {
+            "file": "lib/api/tech.php",
+            "line": "54"
+          },
+          "status": "open"
+        },
+        {
+          "run_id": "awz.allxls-1796677130",
+          "event": "detected_again",
+          "at": "2026-12-07T21:12:59+00:00",
+          "location": {
+            "file": "lib/api/tech.php",
+            "line": "54"
+          },
+          "status": "open"
+        }
+      ]
     }
   ]
 }
