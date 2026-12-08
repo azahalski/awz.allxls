@@ -452,6 +452,29 @@ class Profiles extends \Bitrix\Main\Engine\Controller {
                 ));
                 return null;
             }
+            // путь ограничивается доверенными каталогами модулей (realpath + префикс)
+            $realOrm = realpath($absOrmPath);
+            if ($realOrm !== false) {
+                $realOrm = str_replace('\\', '/', $realOrm);
+            }
+            $docRoot = rtrim(str_replace('\\', '/', (string)\Bitrix\Main\Application::getDocumentRoot()), '/');
+            $ormAllowed = false;
+            foreach (['/local/modules', '/bitrix/modules'] as $ormRel) {
+                $ormRoot = realpath($docRoot . $ormRel);
+                if ($ormRoot === false) continue;
+                $ormRoot = str_replace('\\', '/', $ormRoot) . '/';
+                if ($realOrm !== false && str_starts_with($realOrm, $ormRoot)) {
+                    $ormAllowed = true;
+                    break;
+                }
+            }
+            if (!$ormAllowed) {
+                $this->addError(new \Bitrix\Main\Error(
+                    Loc::getMessage('AWZ_ALLXLS_API_PROFILES_ORM_FILE_INVALID'),
+                    'ORM_FILE_INVALID'
+                ));
+                return null;
+            }
         }
 
         if ($id <= 0) {

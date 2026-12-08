@@ -304,6 +304,33 @@ class ormexport extends iblockexport
             ]);
             return null;
         }
+        // путь ограничивается доверенными каталогами модулей:
+        // realpath + проверка префикса (защита от LFI произвольного .php)
+        $real = realpath($absPath);
+        if ($real !== false) {
+            $real = str_replace('\\', '/', $real);
+        }
+        $allowedRoots = [];
+        foreach (['/local/modules', '/bitrix/modules'] as $rel) {
+            $rp = realpath($docRoot . $rel);
+            if ($rp !== false) {
+                $allowedRoots[] = str_replace('\\', '/', $rp) . '/';
+            }
+        }
+        $allowed = false;
+        foreach ($allowedRoots as $root) {
+            if ($real !== false && str_starts_with($real, $root)) {
+                $allowed = true;
+                break;
+            }
+        }
+        if (!$allowed || strtolower(pathinfo((string)$real, PATHINFO_EXTENSION)) !== 'php') {
+            Logger::warning('ormexport.getDataClass: path outside trusted module dirs', [
+                'orm_file' => $ormFile, 'abs_path' => $absPath,
+            ]);
+            return null;
+        }
+        $absPath = $real;
         try {
             // класс достается из исходника PHP-файла: имя берется из кода,
             // если класс еще не объявлен — require_once файла

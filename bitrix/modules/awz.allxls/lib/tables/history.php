@@ -31,6 +31,13 @@ class HistoryTable extends DataManager
     /** импорт создал свойство инфоблока (откат — удаление свойства) */
     public const ACTION_PROPERTY_ADD = 'prop';
 
+    /**
+     * Маркер сжатого значения: 'AWZGZ1:' + base64(gzcompress(serialize, 9)).
+     * Значения без маркера (старые записи) читаются как есть — совместимость
+     * с существующими записями журнала сохранена.
+     */
+    public const GZ_PREFIX = 'AWZGZ1:';
+
     public static function getTableName(): string
     {
         return 'b_awz_allxls_history';
@@ -67,13 +74,19 @@ class HistoryTable extends DataManager
                 ->configureTitle('Действие (add|update|delete)'),
 
             (new TextField('OLD_VALUES'))
-                ->configureTitle('Старые значения элемента (serialize)'),
+                ->configureTitle('Старые значения элемента (serialize)')
+                ->addSaveDataModifier([self::class, 'compressField'])
+                ->addFetchDataModifier([self::class, 'decompressField']),
 
             (new TextField('NEW_VALUES'))
-                ->configureTitle('Новые значения элемента (serialize)'),
+                ->configureTitle('Новые значения элемента (serialize)')
+                ->addSaveDataModifier([self::class, 'compressField'])
+                ->addFetchDataModifier([self::class, 'decompressField']),
 
             (new TextField('FILES'))
-                ->configureTitle('Бэкап файлов: поле => относительный путь (serialize)'),
+                ->configureTitle('Бэкап файлов: поле => относительный путь (serialize)')
+                ->addSaveDataModifier([self::class, 'compressField'])
+                ->addFetchDataModifier([self::class, 'decompressField']),
 
             (new StringField('RUN_ID'))
                 ->configureRequired(true)
@@ -110,6 +123,57 @@ class HistoryTable extends DataManager
             self::ensureRunIdColumn();
         }
         return self::$tableReady;
+    }
+
+    /**
+     * Модификатор сохранения: gzip-сжатие на максимум (gzcompress, уровень 9)
+     * с маркером совместимости. Строка уже с маркером (повторное сохранение)
+     * не пережимается; пустые значения не трогаются.
+     *
+     * @param mixed $value
+     * @return mixed
+     */
+    public static function compressField($value)
+    {
+        if (!is_string($value) || $value === '') {
+            return $value;
+        }
+        if (str_starts_with($value, self::GZ_PREFIX)) {
+            return $value;
+        }
+        $compressed = @gzcompress($value, 9);
+        if ($compressed === false) {
+            return $value;
+        }
+        $encoded = base64_encode($compressed);
+        if ($encoded === false) {
+            return $value;
+        }
+        // маркер + base64: байты безопасны для utf8-колонок
+        return self::GZ_PREFIX . $encoded;
+    }
+
+    /**
+     * Модификатор чтения: значения с маркером распаковываются (gzuncompress),
+     * старые записи без маркера возвращаются как есть.
+     *
+     * @param mixed $value
+     * @return mixed
+     */
+    public static function decompressField($value)
+    {
+        if (!is_string($value) || $value === '') {
+            return $value;
+        }
+        if (!str_starts_with($value, self::GZ_PREFIX)) {
+            return $value;
+        }
+        $raw = base64_decode(substr($value, strlen(self::GZ_PREFIX)), true);
+        if ($raw === false) {
+            return '';
+        }
+        $uncompressed = @gzuncompress($raw);
+        return $uncompressed === false ? '' : $uncompressed;
     }
 
     /**

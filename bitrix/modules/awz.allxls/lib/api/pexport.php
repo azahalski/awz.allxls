@@ -1542,8 +1542,14 @@ class Pexport extends \Bitrix\Main\Engine\Controller {
             // systemd TimeoutSec) убивают PHP на жесткой границе раньше, чем
             // set_time_limit: хит обязан закончиться заметно раньше лимита
             // (финальное сохранение файла выгрузки должно успеть)
-            // запас — не менее 10% от лимита хита
+            // запас — не менее 10% от лимита хита, но не больше половины
+            // лимита: при коротком лимите хита запас 15+ сек делает условие
+            // цикла ложным сразу — хит не обрабатывает ни одной строки и
+            // клиентская цепочка крутится бесконечно (пустые хиты 0/0)
             $hitMargin = max(15.0, $hitTimeLimit * 0.1);
+            if ($hitTimeLimit > 0 && $hitMargin >= $hitTimeLimit) {
+                $hitMargin = (int)($hitTimeLimit * 0.5);
+            }
             while ((microtime(true) - $hitStart) < ($hitTimeLimit - $hitMargin)) {
                 if ($sheetIdx >= count($sheets)) {
                     $done = true;

@@ -139,17 +139,17 @@ class FastXmlReader {
 	 * Огромные текстовые узлы (мегабайты в одном <offer>) при сборке строки
 	 * размножаются копиями (значение + json_encode для хеша) и исчерпывают
 	 * память; сверх лимита значение обрезается */
-	public const VALUE_MAX_BYTES = 1048576;
+	public const VALUE_MAX_BYTES = 2097152;
 
 	/** @var int максимум байт элемента листа (по лексеру): элемент большего
 	 * размера пропускается целиком — один гигантский текстовый узел внутри
 	 * материализуется $reader->value целиком и уносит процесс по памяти */
-	public const ITEM_MAX_BYTES = 8388608;
+	public const ITEM_MAX_BYTES = 16777216;
 
 	/** @var int максимум буфера скана конца элемента (лексер scanItemEnd):
 	 * элемент большего размера не может быть валидным листом — скан
 	 * прерывается до того, как уйдет до конца файла и умрет по таймауту */
-	public const SCAN_BUF_MAX = 16777216;
+	public const SCAN_BUF_MAX = 33554432;
 
 	/** @var bool расширенная трассировка ридера (env AWZ_ALLXLS_FASTXML_DEBUG=1) */
 	protected bool $dbgEnabled;
@@ -805,12 +805,31 @@ class FastXmlReader {
 			$pos = ($__itemEnd >= 0 && $this->trackByte) ? $__itemEnd : $this->scanItemEnd($this->state['bytePos'], $segments);
 			if ($pos < 0) {
 				// закрывающий тег не найден (обрыв файла/битая позиция/упор в
-				// лимит скана): курсор НЕ сбрасываем — продолжаем с предыдущей
-				// позиции (элемент будет перечитан; дедуп по хешу не даст дубля)
-				\Awz\Allxls\Logger::warning(
-					'FastXmlReader: закрывающий тег элемента листа не найден — курсор сохранен на предыдущей позиции',
-					['path' => $this->sheets[$this->state['sheetIndex']]['PATH'] ?? '', 'byte_pos' => $this->state['bytePos'], 'last_row' => $this->state['lastRow']]
-				);
+				// лимит скана): аварийный ресинк — потоковый поиск конца
+				// элемента счетчиком глубины leaf-тега (без накопления буфера),
+				// курсор ставится на начало следующего элемента; если ресинк
+				// не помог — курсор остается на предыдущей позиции (элемент
+				// будет перечитан; дедуп по хешу не даст дубля)
+				$oldPos = (int)$this->state['bytePos'];
+				$resync = $this->rescanItemEnd($oldPos, (string)$segments[count($segments) - 1]);
+				if ($resync > $oldPos) {
+					$this->state['bytePos'] = $resync;
+					\Awz\Allxls\Logger::warning(
+						'FastXmlReader: конец элемента не найден основным сканом — курсор восстановлен аварийным сканом',
+						[
+							'path' => $this->sheets[$this->state['sheetIndex']]['PATH'] ?? '',
+							'byte_pos' => $oldPos,
+							'resync_pos' => $resync,
+							'skipped_mb' => round(($resync - $oldPos) / 1048576, 2),
+							'last_row' => $this->state['lastRow'],
+						]
+					);
+				} else {
+					\Awz\Allxls\Logger::warning(
+						'FastXmlReader: закрывающий тег элемента листа не найден — курсор сохранен на предыдущей позиции',
+						['path' => $this->sheets[$this->state['sheetIndex']]['PATH'] ?? '', 'byte_pos' => $this->state['bytePos'], 'last_row' => $this->state['lastRow']]
+					);
+				}
 			} else {
 				$this->state['bytePos'] = $pos;
 			}
@@ -1476,6 +1495,151 @@ class FastXmlReader {
 	 *
 	 * Буфер лексера персистентный: вызов с $from = текущий курсор продолжает
 	 * скан без чтения файла (элемент уже в буфере); позиция за курсором
+	/**
+	 * Аварийный ресинк байтового курсора после сбоя scanItemEnd (гигантский
+	 * элемент / потеря синхронизации лексера): потоковый поиск конца элемента
+	 * листа счётчиком глубины leaf-тега. Буфер НЕ накапливается (чанки 256К,
+	 * хвост переноса 1К) — память не растет с размером элемента.
+	 *
+	 * Найденное смещение — байт сразу после '>' закрывающего тега (начало
+	 * следующего элемента). Комментарии/CDATA/PI/DOCTYPE пропускаются целиком
+	 * (в их тексте '<' не считается разметкой). Вложенные одноименные теги
+	 * учитываются в глубину; при десинхронизации допускается «висячий»
+	 * закрывающий тег при глубине 0 — принимается как конец текущего элемента.
+	 *
+	 * @param int $from байтовое смещение начала поиска
+	 * @param string $leafTag имя элемента листа (без префикса namespace)
+	 * @return int смещение сразу после закрывающего тега, -1 — не найдено
+	 */
+	protected function rescanItemEnd(int $from, string $leafTag): int
+	{
+		if (!is_file($this->absPath) || $from < 0) {
+			return -1;
+		}
+		$fh = @fopen($this->absPath, 'rb');
+		if (!$fh) {
+			return -1;
+		}
+		$size = (int)@filesize($this->absPath);
+		if ($from >= $size) {
+			fclose($fh);
+			return -1;
+		}
+		fseek($fh, $from);
+		$leafLocal = strtolower((string)preg_replace('/^[^:]+:/', '', trim($leafTag)));
+		$chunkSize = 262144;
+		$buf = '';
+		$bufStart = $from; // абсолютное смещение байта $buf[0]
+		$i = 0; // курсор разбора внутри $buf
+		$depth = 0;
+		$res = -1;
+		while ($res < 0) {
+			$chunk = (string)fread($fh, $chunkSize);
+			if ($chunk === '') {
+				break; // EOF: закрывающий тег не найден (файл оборван)
+			}
+			$buf .= $chunk;
+			$n = strlen($buf);
+			while ($i < $n) {
+				if ($buf[$i] !== '<') {
+					$nx = strpos($buf, '<', $i);
+					$i = ($nx === false) ? $n : $nx;
+					continue;
+				}
+				// спец-конструкции: содержимое целиком игнорируется
+				if (substr($buf, $i + 1, 3) === '!--') {
+					$e = strpos($buf, '-->', $i + 4);
+					if ($e === false) {
+						$i = $n; // переносится целиком (маленький токен)
+						break;
+					}
+					$i = $e + 3;
+					continue;
+				}
+				if (substr($buf, $i + 1, 8) === '[CDATA[') {
+					$e = strpos($buf, ']]>', $i + 9);
+					if ($e === false) {
+						$i = $n;
+						break;
+					}
+					$i = $e + 3;
+					continue;
+				}
+				if ($buf[$i + 1] === '?') {
+					$e = strpos($buf, '?>', $i + 2);
+					if ($e === false) {
+						$i = $n;
+						break;
+					}
+					$i = $e + 2;
+					continue;
+				}
+				if ($buf[$i + 1] === '!') {
+					// DOCTYPE и прочие <!..> — до '>'
+					$e = strpos($buf, '>', $i + 2);
+					if ($e === false) {
+						$i = $n;
+						break;
+					}
+					$i = $e + 1;
+					continue;
+				}
+				// тег открытия/закрытия: имя до whitespace/'/'/'>'
+				$j = ($buf[$i + 1] === '/') ? $i + 2 : $i + 1;
+				$k = $j;
+				while ($k < $n && preg_match('/[^\s\/>]/', $buf[$k])) {
+					$k++;
+				}
+				$gt = strpos($buf, '>', $k);
+				if ($gt === false || $k >= $n) {
+					// неполный тег — переносим его целиком в начало окна
+					$buf = ($i > 0) ? substr($buf, $i) : $buf;
+					$bufStart += $i;
+					$i = 0;
+					// защита: гигантский незакрытый тег — abort
+					if (strlen($buf) > $chunkSize) {
+						break 2;
+					}
+					break;
+				}
+				$tagEnd = $gt + 1;
+				$selfClose = ($buf[$gt - 1] === '/' && $gt - 1 > $i);
+				if ($k > $j) {
+					$name = strtolower(substr($buf, $j, $k - $j));
+					$nameLocal = (string)preg_replace('/^[^:]+:/', '', $name);
+					if ($nameLocal === $leafLocal) {
+						if ($buf[$i + 1] === '/') {
+							if ($depth > 0) {
+								$depth--;
+							}
+							if ($depth <= 0) {
+								// конец элемента листа: байт сразу после '>'
+								$res = $bufStart + $tagEnd;
+								break;
+							}
+						} elseif (!$selfClose) {
+							$depth++;
+						}
+					}
+				}
+				$i = $tagEnd;
+			}
+			if ($i >= $n) {
+				// потребленное отбрасывается, переносится только незавершенный хвост
+				$keep = ($n > 0 && $buf[$n - 1] === '<') ? 1 : 0;
+				$bufStart += $n - $keep;
+				$buf = ($keep > 0) ? substr($buf, $n - $keep) : '';
+				$i = 0;
+			}
+		}
+		fclose($fh);
+		return $res;
+	}
+
+	/**
+	 * Потоковый скан конца элемента листа (с буфером rawBuf, переносимым
+	 * между вызовами): ищет закрывающий тег leaf с учетом вложенности.
+	 *
 	 * (после close/смены листа/невалидной позиции) — буфер сбрасывается.
 	 *
 	 * @param int $from байтовое смещение, с которого начинать скан

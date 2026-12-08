@@ -7,6 +7,8 @@ use Bitrix\Main\Error;
 use Bitrix\Main\IO\Directory;
 use Bitrix\Main\IO\File;
 use Bitrix\Main\Engine\ActionFilter;
+use Awz\Allxls\Access\AccessController;
+use Awz\Allxls\Access\Custom\ActionDictionary;
 use Awz\Allxls\Helper\ProfilesHelper;
 
 /**
@@ -79,6 +81,16 @@ class Tech extends \Bitrix\Main\Engine\Controller {
      */
     public function uploadAction(array $file = [], string $url = '', string $folder = '', string $proxy = '')
     {
+        // проверка прав модуля: экшен недоступен «просто авторизованному» пользователю
+        $hasRight = false;
+        foreach ([ActionDictionary::ACTION_IMPORT_ADD, ActionDictionary::ACTION_IMPORT_LOAD] as $code) {
+            if (AccessController::can(0, $code)) { $hasRight = true; break; }
+        }
+        if (!$hasRight) {
+            $this->addError(new Error('Доступ запрещен', 'ACCESS_DENIED'));
+            return null;
+        }
+
         $isUrl = (trim((string)$url) !== '');
         $tmpPath = '';
         $origName = '';
@@ -230,6 +242,10 @@ class Tech extends \Bitrix\Main\Engine\Controller {
      * Скачивание файла по внешней ссылке в указанный локальный путь.
      * Поддержка прокси: http(s)://user:pass@host:port (как PROXY в профиле).
      *
+     * Защита от SSRF: только http/https, редиректы обрабатываются вручную
+     * с проверкой IP каждого хопа (запрещены loopback/приватные/link-local адреса),
+     * проверка TLS включена.
+     *
      * @param string $url ссылка
      * @param string $destPath абсолютный локальный путь назначения
      * @param string $proxy опциональный прокси
@@ -238,6 +254,10 @@ class Tech extends \Bitrix\Main\Engine\Controller {
      */
     protected function downloadUrl(string $url, string $destPath, string $proxy = '', int &$httpCode = 0): bool
     {
+        if (!$this->isAllowedRemoteUrl($url)) {
+            $httpCode = 0;
+            return false;
+        }
         $out = @fopen($destPath, 'wb');
         if (!$out) {
             return false;
@@ -245,27 +265,97 @@ class Tech extends \Bitrix\Main\Engine\Controller {
         $ch = curl_init((string)$url);
         curl_setopt_array($ch, [
             CURLOPT_FILE => $out,
-            CURLOPT_FOLLOWLOCATION => true,
-            CURLOPT_MAXREDIRS => 5,
+            CURLOPT_FOLLOWLOCATION => false,
             CURLOPT_TIMEOUT => 300,
             CURLOPT_CONNECTTIMEOUT => 15,
-            CURLOPT_SSL_VERIFYPEER => false,
-            CURLOPT_SSL_VERIFYHOST => 0,
+            CURLOPT_SSL_VERIFYPEER => true,
+            CURLOPT_SSL_VERIFYHOST => 2,
+            CURLOPT_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS,
+            CURLOPT_REDIR_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS,
             CURLOPT_USERAGENT => 'awz.allxls',
         ]);
         if ($proxy !== '') {
             curl_setopt($ch, CURLOPT_PROXY, $proxy);
             curl_setopt($ch, CURLOPT_PROXYTYPE, str_starts_with(strtolower($proxy), 'https://') ? CURLPROXY_HTTPS : CURLPROXY_HTTP);
         }
-        curl_exec($ch);
-        $httpCode = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
-        $curlErr = curl_errno($ch);
+        $curlErr = 0;
+        $redirects = 0;
+        while (true) {
+            curl_exec($ch);
+            $httpCode = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+            $curlErr = curl_errno($ch);
+            if ($curlErr !== 0) {
+                break;
+            }
+            if (in_array($httpCode, [301, 302, 303, 307, 308], true)) {
+                $loc = (string)curl_getinfo($ch, CURLINFO_REDIRECT_URL);
+                if ($loc === '') {
+                    break;
+                }
+                $redirects++;
+                if ($redirects > 5 || !$this->isAllowedRemoteUrl($loc)) {
+                    $curlErr = CURLE_TOO_MANY_REDIRECTS;
+                    break;
+                }
+                curl_setopt($ch, CURLOPT_URL, $loc);
+                ftruncate($out, 0);
+                rewind($out);
+                continue;
+            }
+            break;
+        }
         curl_close($ch);
         fclose($out);
         if ($curlErr !== 0 || ($httpCode > 0 && $httpCode >= 400)) {
             return false;
         }
         return filesize($destPath) > 0;
+    }
+
+    /**
+     * Проверка URL для скачивания: схема http/https и публичный IP хоста
+     * (запрещены loopback, приватные и link-local диапазоны).
+     *
+     * @param string $url
+     * @return bool
+     */
+    protected function isAllowedRemoteUrl(string $url): bool
+    {
+        $p = parse_url((string)$url);
+        if (!$p || empty($p['scheme']) || empty($p['host'])) {
+            return false;
+        }
+        if (!in_array(strtolower((string)$p['scheme']), ['http', 'https'], true)) {
+            return false;
+        }
+        $host = (string)$p['host'];
+        $ips = [];
+        if (filter_var($host, FILTER_VALIDATE_IP)) {
+            $ips[] = $host;
+        } else {
+            $records = @dns_get_record($host, DNS_A | DNS_AAAA);
+            if (is_array($records)) {
+                foreach ($records as $rec) {
+                    if (!empty($rec['ip'])) $ips[] = (string)$rec['ip'];
+                    if (!empty($rec['ipv6'])) $ips[] = (string)$rec['ipv6'];
+                }
+            }
+            if (!$ips) {
+                $ip = @gethostbyname($host);
+                if ($ip !== $host) {
+                    $ips[] = $ip;
+                }
+            }
+        }
+        if (!$ips) {
+            return false;
+        }
+        foreach ($ips as $ip) {
+            if (!filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_RES_RANGE | FILTER_FLAG_NO_PRIV_RANGE)) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /**
@@ -280,6 +370,16 @@ class Tech extends \Bitrix\Main\Engine\Controller {
      */
     public function iblocksAction(string $filter = '', string $type = '', string $activeOnly = 'Y')
     {
+        // проверка прав модуля: список инфоблоков недоступен «просто авторизованному» пользователю
+        $hasRight = false;
+        foreach ([ActionDictionary::ACTION_IMPORT_VIEW, ActionDictionary::ACTION_IMPORT_ADD, ActionDictionary::ACTION_IMPORT_LOAD, ActionDictionary::ACTION_IMPORT_EDIT] as $code) {
+            if (AccessController::can(0, $code)) { $hasRight = true; break; }
+        }
+        if (!$hasRight) {
+            $this->addError(new Error('Доступ запрещен', 'ACCESS_DENIED'));
+            return null;
+        }
+
         $filter = trim((string)$filter);
         $type = trim((string)$type);
 

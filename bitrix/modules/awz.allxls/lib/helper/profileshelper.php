@@ -667,8 +667,8 @@ class ProfilesHelper {
             ]);
             if (str_starts_with(strtolower($url), 'ftps://')) {
                 curl_setopt($ch, CURLOPT_PROTOCOLS, CURLPROTO_FTPS);
-                curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
-                curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, 0);
+                curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, true);
+                curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, 2);
             } else {
                 curl_setopt($ch, CURLOPT_PROTOCOLS, CURLPROTO_FTP);
             }
@@ -694,8 +694,8 @@ class ProfilesHelper {
             CURLOPT_MAXREDIRS => 5,
             CURLOPT_TIMEOUT => 600,
             CURLOPT_CONNECTTIMEOUT => 15,
-            CURLOPT_SSL_VERIFYPEER => false,
-            CURLOPT_SSL_VERIFYHOST => 0,
+            CURLOPT_SSL_VERIFYPEER => true,
+            CURLOPT_SSL_VERIFYHOST => 2,
             CURLOPT_USERAGENT => 'awz.allxls',
         ]);
         if ($proxy !== '') {

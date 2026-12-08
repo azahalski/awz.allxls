@@ -417,8 +417,15 @@ class Pimport extends Chain\Rules {
             // внешние «убийцы» процесса (FPM request_terminate_timeout,
             // systemd TimeoutSec и т.п.), убивающие PHP на жесткой границе
             // раньше, чем set_time_limit: хит обязан закончиться заметно
-            // раньше лимита. Запас — не менее 10% от лимита хита
+            // раньше лимита. Запас — не менее 10% от лимита хита, но не
+            // больше половины лимита: при коротком лимите хита запас 15+ сек
+            // делает условие ниже истинным мгновенно (hitTimeLimit - margin
+            // <= 0) — хит всегда отдает пустой ответ без done и клиентская
+            // цепочка крутится бесконечно (пустые хиты 0/0)
             $margin = max(15.0, $hitTimeLimit * 0.1);
+            if ($hitTimeLimit > 0 && $margin >= $hitTimeLimit) {
+                $margin = (int)($hitTimeLimit * 0.5);
+            }
             if ($hitTimeLimit > 0 && (microtime(true) - $hitStart) >= ($hitTimeLimit - $margin)) break;
 
             if ($this->finishPhase) {
@@ -4030,15 +4037,12 @@ class Pimport extends Chain\Rules {
             ));
             return null;
         }
-        // право на удаление записей журнала
-        try {
-            if (!\Awz\Allxls\Access\AccessController::can(0, \Awz\Allxls\Access\ActionDictionary::ACTION_HIST_DELETE)) {
-                $this->addError(new \Bitrix\Main\Error(
-                    'Доступ запрещен', 'ACCESS_DENIED'
-                ));
-                return null;
-            }
-        } catch (\Throwable $e) {
+        // право на удаление записей журнала (без подавления исключений проверки прав)
+        if (!AccessController::can(0, ActionDictionary::ACTION_HIST_DELETE)) {
+            $this->addError(new \Bitrix\Main\Error(
+                'Доступ запрещен', 'ACCESS_DENIED'
+            ));
+            return null;
         }
         $removed = 0;
         try {
@@ -4131,13 +4135,10 @@ class Pimport extends Chain\Rules {
     {
         [$id, $filter] = $this->historyRollbackParams($id, $runId, $dateFrom, $dateTo);
         if ($id <= 0) return null;
-        // право на удаление записей журнала (откат — деструктивное действие)
-        try {
-            if (!\Awz\Allxls\Access\AccessController::can(0, \Awz\Allxls\Access\ActionDictionary::ACTION_HIST_DELETE)) {
-                $this->addError(new \Bitrix\Main\Error('Доступ запрещен', 'ACCESS_DENIED'));
-                return null;
-            }
-        } catch (\Throwable $e) {
+        // право на удаление записей журнала (откат — деструктивное действие, без подавления исключений)
+        if (!AccessController::can(0, ActionDictionary::ACTION_HIST_DELETE)) {
+            $this->addError(new \Bitrix\Main\Error('Доступ запрещен', 'ACCESS_DENIED'));
+            return null;
         }
         // откатывать можно только последний запуск с записями журнала
         $rollable = $this->historyRollableRunId($id);
@@ -4357,13 +4358,10 @@ class Pimport extends Chain\Rules {
      */
     public function historyClearAllAction()
     {
-        // право на удаление записей журнала
-        try {
-            if (!\Awz\Allxls\Access\AccessController::can(0, \Awz\Allxls\Access\ActionDictionary::ACTION_HIST_DELETE)) {
-                $this->addError(new \Bitrix\Main\Error('Доступ запрещен', 'ACCESS_DENIED'));
-                return null;
-            }
-        } catch (\Throwable $e) {
+        // право на удаление записей журнала (без подавления исключений проверки прав)
+        if (!AccessController::can(0, ActionDictionary::ACTION_HIST_DELETE)) {
+            $this->addError(new \Bitrix\Main\Error('Доступ запрещен', 'ACCESS_DENIED'));
+            return null;
         }
         try {
             $result = \Awz\Allxls\Services\History::clearAll();

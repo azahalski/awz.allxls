@@ -660,6 +660,13 @@ class hlblock implements Base
     /**
      * Файловое поле: путь/URL -> CFile::MakeFileArray; 'false' — удалить.
      *
+     * Источник из фида проверяется перед MakeFileArray:
+     *  - URL: только http/https, хост должен резолвиться в публичный IP
+     *    (запрещены loopback/приватные/link-local — защита от SSRF);
+     *  - локальный путь: только файлы внутри <docroot>/upload
+     *    (защита от чтения произвольных файлов сервера в b_file);
+     *  - прочие схемы (ftp://, file://, phar:// и т.п.) — запрещены.
+     *
      * @return mixed|null массив для UF-файла или null (значение не трогается)
      */
     protected function makeFileValue($value)
@@ -668,6 +675,12 @@ class hlblock implements Base
         if ($value === '') return null;
         if (mb_strtolower($value) === 'false' || mb_strtolower($value) === 'del') {
             return ['del' => 'Y'];
+        }
+        if (!$this->isAllowedFileSource($value)) {
+            Logger::warning('Файловое значение пропущено: недопустимый путь/URL', [
+                'value' => $value,
+            ]);
+            return null;
         }
         try {
             $fileArray = \CFile::MakeFileArray($value);
@@ -678,6 +691,67 @@ class hlblock implements Base
             return null;
         }
         return $fileArray;
+    }
+
+    /**
+     * Проверка источника файла из фида (URL или локальный путь).
+     *
+     * @param string $value
+     * @return bool
+     */
+    protected function isAllowedFileSource(string $value): bool
+    {
+        $value = trim($value);
+        if ($value === '') return false;
+        if (preg_match('#^[a-z][a-z0-9+.\-]*://#i', $value)) {
+            $p = parse_url($value);
+            if (!$p || empty($p['scheme']) || empty($p['host'])) {
+                return false;
+            }
+            if (!in_array(strtolower((string)$p['scheme']), ['http', 'https'], true)) {
+                return false;
+            }
+            $host = (string)$p['host'];
+            $ips = [];
+            if (filter_var($host, FILTER_VALIDATE_IP)) {
+                $ips[] = $host;
+            } else {
+                $records = @dns_get_record($host, DNS_A | DNS_AAAA);
+                if (is_array($records)) {
+                    foreach ($records as $rec) {
+                        if (!empty($rec['ip'])) $ips[] = (string)$rec['ip'];
+                        if (!empty($rec['ipv6'])) $ips[] = (string)$rec['ipv6'];
+                    }
+                }
+                if (!$ips) {
+                    $ip = @gethostbyname($host);
+                    if ($ip !== $host) {
+                        $ips[] = $ip;
+                    }
+                }
+            }
+            if (!$ips) {
+                return false;
+            }
+            foreach ($ips as $ip) {
+                if (!filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_RES_RANGE | FILTER_FLAG_NO_PRIV_RANGE)) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        // локальный путь: только внутри /upload документа-корня
+        $root = rtrim(str_replace('\\', '/', (string)\Bitrix\Main\Application::getDocumentRoot()), '/');
+        $abs = str_replace('\\', '/', $value);
+        if ($abs === '' || $abs[0] !== '/') {
+            $abs = $root . '/' . ltrim($abs, '/');
+        }
+        $real = realpath($abs);
+        if ($real === false) {
+            return false;
+        }
+        $real = str_replace('\\', '/', $real);
+        return str_starts_with($real, $root . '/upload/');
     }
 
     /**
