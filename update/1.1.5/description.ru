@@ -1,0 +1,7 @@
+- Безопасность API: экшены awz:allxls.api.tech.upload и awz:allxls.api.tech.iblocks требуют прав модуля импорта (ACTION_IMPORT_VIEW/ADD/LOAD/EDIT через AccessController::can) — больше не доступны любому авторизованному пользователю;
+- Безопасность: downloadUrl() (lib/api/tech.php) — включена проверка TLS, редиректы обрабатываются вручную с проверкой IP каждого хопа (запрещены loopback/приватные/link-local адреса), ограничены протоколы http/https;
+- Безопасность: historyClear/historyRollbackStep/historyClearAll (pimport) — исправлено обращение к несуществующему классу ActionDictionary (проверка права ACTION_HIST_DELETE молча пропускалась), пустой catch удален;
+- Безопасность: файловые UF-поля HL-блоков (Services\hlblock::makeFileValue) — источники из фида валидируются: URL только http/https с публичным IP, локальные пути только внутри /upload;
+- Безопасность: путь ORM-файла (SETTINGS['ORM_FILE']) ограничен каталогами /local/modules и /bitrix/modules (realpath + префикс) — и при сохранении профиля, и в ormexport::getDataClass перед require_once;
+- Журнал изменений: OLD_VALUES/NEW_VALUES/FILES пишутся сжатыми (gzcompress уровень 9, маркер «AWZGZ1:» + base64); старые записи читаются без конвертации — совместимость с существующими данными сохранена;
+- Исправлен бесконечный цикл пустых хитов импорта/экспорта при коротком лимите хита (10–15 сек): защитный запас ограничен половиной лимита хита — хит больше не возвращает пустой ответ без done, клиентская цепочка запросов корректно завершается.
