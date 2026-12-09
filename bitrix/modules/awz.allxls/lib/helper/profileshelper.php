@@ -626,9 +626,12 @@ class ProfilesHelper {
             $pathPart = (string)(parse_url($url, PHP_URL_PATH) ?: '');
             $ext = strtolower(pathinfo($pathPart, PATHINFO_EXTENSION));
             if ($ext === 'gz') {
-                // .gz распаковывается на сервере: итоговое расширение — внутреннее
+                // .gz распаковывается на сервере: итоговое расширение — внутреннее;
+                // неизвестное внутреннее расширение НЕ угадываем как csv (раньше
+                // молча отдавали кеш .csv с содержимым не того типа) — пусто (tmp),
+                // refreshProfileSource в этом случае вернет явную ошибку
                 $inner = strtolower(pathinfo($pathPart, PATHINFO_FILENAME) !== '' ? pathinfo(pathinfo($pathPart, PATHINFO_FILENAME), PATHINFO_EXTENSION) : '');
-                $ext = ($inner !== '') ? $inner : 'csv';
+                $ext = $inner;
             }
         }
         if ($ext === '' || !in_array($ext, ['csv', 'xlsx', 'xls', 'xml', 'yml', 'json'], true)) {
@@ -829,8 +832,24 @@ class ProfilesHelper {
         }
         if ($ext === 'gz') {
             $inner = strtolower(pathinfo(pathinfo((string)(parse_url($filePath, PHP_URL_PATH) ?: ''), PATHINFO_FILENAME), PATHINFO_EXTENSION));
-            if ($inner === '' || !in_array($inner, ['csv', 'xlsx', 'xls', 'xml', 'yml', 'json'], true)) {
+            if (!in_array($inner, ['csv', 'xlsx', 'xls', 'xml', 'yml', 'json'], true)) {
                 $inner = self::forcedFileExt($settings);
+            }
+            if ($inner === '' || !in_array($inner, ['csv', 'xlsx', 'xls', 'xml', 'yml', 'json'], true)) {
+                // тип данных внутри архива неизвестен: раньше молча писали
+                // кеш как .tmp/.csv — файл не того типа ломал разбор импорта;
+                // теперь явный отказ с подсказкой (тип задается file_ext на шаге 2)
+                @unlink($tmpPath);
+                Logger::warning(
+                    'Не удалось определить тип данных внутри .gz — задайте file_ext в профиле',
+                    ['profile_id' => $id, 'url' => $filePath]
+                );
+                return [
+                    'status' => 'failed',
+                    'file_path' => $relCache,
+                    'http' => $httpCode,
+                    'message' => 'тип внутри .gz неизвестен — задайте file_ext',
+                ];
             }
             $gunzipPath = $absCache.'.gunzip';
             $unpacked = self::gunzipFile($tmpPath, $gunzipPath);
@@ -844,10 +863,21 @@ class ProfilesHelper {
                     $absCache = \Bitrix\Main\Application::getDocumentRoot().$relCache;
                 }
             } else {
+                // неудача распаковки: НЕ продолжаем замену кеша — иначе в кеш
+                // под именем распакованного файла лег бы сжатый .gz (старый кеш
+                // в этом случае сохраняется нетронутым)
+                @unlink($gunzipPath);
+                @unlink($tmpPath);
                 Logger::warning(
                     'Не удалось распаковать gzip-файл внешнего источника',
                     ['profile_id' => $id, 'url' => $filePath]
                 );
+                return [
+                    'status' => 'failed',
+                    'file_path' => $relCache,
+                    'http' => $httpCode,
+                    'message' => 'gunzip fail',
+                ];
             }
         }
 

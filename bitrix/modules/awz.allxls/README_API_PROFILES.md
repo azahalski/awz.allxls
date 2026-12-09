@@ -62,7 +62,7 @@ REST-контроллер `Awz\Allxls\Api\Profiles` (`bitrix/modules/awz.allxls/
 | `dest_type` | `iblock\|orm` | `iblock` | Приёмник: инфоблок или ORM-сущность |
 | `iblock_id` | int | 0 | ID инфоблока (обязателен при `dest_type=iblock`) |
 | `orm_file` | string | `''` | Путь к PHP-файлу ORM-класса (при `dest_type=orm`; должен существовать, без `..`, расширение `.php`) |
-| `file_ext` | string | `''` | Явный тип файла источника (для ссылок/FTP без расширения): `''` (авто, по расширению пути, `.gz` распаковывается) \| `csv\|xlsx\|xls\|xml\|yml\|json`; сохраняется в `SETTINGS.FILE_EXT` |
+| `file_ext` | string | `''` | Явный тип файла источника (для ссылок/FTP без расширения и для `.gz` с нечитаемым внутренним именем): `''` (авто, по расширению пути, `.gz` распаковывается; тип внутри `.gz` не распознан → скачивание вернет ошибку «задайте file_ext») \| `csv\|xlsx\|xls\|xml\|yml\|json`; сохраняется в `SETTINGS.FILE_EXT` |
 | `max_params` | int | 10 | Максимум динамических ключей именованных элементов одного тега в строке для XML/YML (первые N формируют индивидуальные колонки param_dlina/warehouse_samara, остальные — только общие значения и полный JSON-агрегат; колонки файла не ограничиваются; `0` — значение по умолчанию 10; `SETTINGS.MAX_PARAMS`; пробрасывается в `FastXmlReader::setMaxRepeats`) |
 | `export_filter` | string | `''` | JSON-фильтр выборки элементов для экспорта (только TYPE=export; валидируется как JSON, сохраняется в `SETTINGS.EXPORT_FILTER`; передается в сервис-источник экспорта) |
 
@@ -116,6 +116,9 @@ REST-контроллер `Awz\Allxls\Api\Profiles` (`bitrix/modules/awz.allxls/
 | `id` | int | ID профиля |
 | `sheets` | array | Список листов (порядок = порядок в файле) |
 | `customFields` | array | Кастомные поля: `[{NAME, CODE}]` (пустой CODE — транслит названия); сохраняются в `SETTINGS.CUSTOM_FIELDS` |
+| `sheets_json` | string | Альтернатива `sheets` одной JSON-строкой — для вызовов через хук (`awzaiimport.savesettings`), который не биндит вложенные массивы вида `sheets[SHEET1][COLUMNS][col_1][MAPS][]`; применяется, только если `sheets` не передан |
+| `custom_fields_json` | string | Альтернатива `customFields` JSON-строкой (тот же приоритет) |
+| `cat_bind_json` | string | Альтернатива `cat_bind` JSON-строкой: `{"<id категории из файла>": <ID раздела>}` (применяется, только если `cat_bind` не передан) |
 
 Структура элемента `sheets[]`:
 
@@ -167,6 +170,8 @@ REST-контроллер `Awz\Allxls\Api\Profiles` (`bitrix/modules/awz.allxls/
 ```
 
 Ключ листа нормализуется сервером в `SHEET1/SHEET2/...` (имя листа НЕ стабильный ключ, хранится в `NAME`).
+
+Через хук (`awzaiimport.savesettings`) вложенные массивы `sheets[...]` не биндятся — передавайте структуры одной JSON-строкой: `{"id": 12, "sheets_json": "[{...}]", "cat_bind_json": "{\"15\": 42}"}`.
 
 Ответ: `{id, sheets (нормализованные), nextStepUrl (step=4)}`.
 
@@ -818,7 +823,7 @@ method=awzaiimport.savesettings  body: {"id": 12, "sheets": [ ... ]}       → �
 method=awzaiimport.createproperty body: {"iblockId": 5, "name": "Цвет", "type": "L"}
 method=awzaiimport.propertycheck  body: {"iblockId": 5, "code": "TSVET"}
 
-method=awzaitech.upload          multipart: file=@price.csv, folder=import  (или JSON {"url": "https://.../price.csv.gz"})
+method=awzaitech.upload          multipart: file=@price.csv, folder=import  (или JSON {"url": "https://.../price.csv.gz"}; или JSON {"content_b64": "...", "name": "price.csv"})
 method=awzaitech.iblocks         body: {"filter": "Каталог", "activeOnly": "Y"}
 
 method=awzairun.saveparams       body: {"id": 12, "hitTimeLimit": 20, "hashType": "item", "hashMemCache": "Y"}
@@ -841,18 +846,20 @@ method=awzairun.finish           body: {"id": 12}
 
 ### 13.1. `upload` — загрузка файла в /upload/awz.allxls/import/
 
-**Экшен:** `awz:allxls.api.tech.upload` (multipart/form-data **или** JSON с `url`)
+**Экшен:** `awz:allxls.api.tech.upload` (multipart/form-data **или** JSON с `url` **или** JSON с `content_b64`+`name`)
 
 | Параметр | Тип | По умолч. | Описание |
 |----------|-----|-----------|----------|
-| `file` | file | — | Загруженный файл (поле формы `file`, multipart). **Либо** `url` — тогда не нужен |
+| `file` | file | — | Загруженный файл (поле формы `file`, multipart). **Либо** `url`/`content_b64` — тогда не нужен |
 | `url` | string | `''` | Внешняя ссылка http/https — сервер сам скачивает файл. Для больших файлов (~60 МБ) предпочтительнее multipart (base64 в JSON не пролезет) или этот режим |
+| `content_b64` | string | `''` | Содержимое файла base64-строкой — режим для хуков (multipart там недоступен); обязательно вместе с `name`. Приоритет режимов: `url` → multipart `file` → `content_b64` |
+| `name` | string | `''` | Имя файла для режима `content_b64` (по расширению определяется тип; `price.csv.gz` распакуется) |
 | `folder` | string | `import` | Подпапка внутри `/upload/awz.allxls/` (транслит, `[a-z0-9_-]`; один уровень) |
 | `proxy` | string | `''` | Прокси для скачивания по `url` — `http(s)://user:pass@host:port` (тот же формат, что `PROXY` в профиле) |
 
 Поведение:
 - Допустимые расширения: `csv`, `xlsx`, `xls`, `gz` (по оригинальному имени).
-- **`.gz` поддерживается**: файл распаковывается на сервере (`gzdecode`) и сохраняется с итоговым расширением из имени (`price.csv.gz` → `price.csv`; если внутреннее расширение не распознано — итог `csv`). Можно заливать gz — unzip на сервере не нужен.
+- **`.gz` поддерживается**: файл распаковывается на сервере (потоково, порциями — большие файлы не грузятся в память) и сохраняется с итоговым расширением из имени (`price.csv.gz` → `price.csv`). Тип внутри архива определяется по имени (`csv|xlsx|xls`); не распознан → ошибка `GUNZIP_EXT_UNKNOWN` (переименуйте в `<имя>.csv.gz` и т.п.). Можно заливать gz — unzip на сервере не нужен.
 - Имя файла транслитерируется и приводится к `[a-z0-9_-]`; при совпадении с существующим — суффикс `_1`, `_2`...
 - Место хранения — постоянное на диске сайта (`/upload/awz.allxls/import/...`), не tmp: файл доживёт до запуска импорта и пройдёт проверки `saveFile` (без `..`, реальный файл).
 - Скачивание по `url`: cURL, follow redirects (до 5), timeout 300 сек, SSL-проверка отключена, HTTP ≥ 400 / curl-ошибка → ошибка экшена.
@@ -860,7 +867,7 @@ method=awzairun.finish           body: {"id": 12}
 
 Ответ: `{file_path: '/upload/awz.allxls/import/price.csv', name, size}`.
 
-Коды ошибок: `FILE_EMPTY` (не передан file/url или пустой файл), `FILE_UPLOAD_ERROR` (код ошибки upload), `FILE_NOT_UPLOADED`, `URL_INVALID` (не http/https), `URL_DOWNLOAD_FAIL` (HTTP-код в сообщении), `TMP_FAIL`, `FILE_EXT_INVALID`, `GUNZIP_FAIL`, `FILE_SAVE_FAIL`.
+Коды ошибок: `FILE_EMPTY` (не передан file/url/content_b64 или пустой файл), `FILE_NAME_EMPTY` (нет `name` для `content_b64`), `FILE_UPLOAD_ERROR` (код ошибки upload), `FILE_NOT_UPLOADED`, `URL_INVALID` (не http/https), `URL_DOWNLOAD_FAIL` (HTTP-код в сообщении), `TMP_FAIL`, `FILE_EXT_INVALID`, `GUNZIP_EXT_UNKNOWN` (тип внутри .gz не распознан), `GUNZIP_FAIL` (файл не gzip/поврежден/распаковка пустая), `FILE_SAVE_FAIL`.
 
 Примеры:
 
@@ -874,6 +881,9 @@ curl -X POST "..." -F "file=@price.csv.gz"
 
 # сервер сам скачивает по ссылке (опционально через прокси)
 curl -X POST "..." -d "url=https://example.com/price.csv.gz" -d "proxy=http://user:pass@host:port"
+
+# через хук без ссылки и multipart — файл base64-строкой
+POST ...hook...  body: {"content_b64": "<base64 файла>", "name": "price.csv", "folder": "import"}
 ```
 
 ### 13.2. `iblocks` — список инфоблоков
@@ -903,7 +913,7 @@ curl -X POST "..." -d "url=https://example.com/price.csv.gz" -d "proxy=http://us
 
 ### 13.3. Доступ через веб-хук `awz.bxorm`
 
-Методы генерируются хуком `awz.allxls` (`GenHook`) под кодом `awzaitech` (методы `upload`/`iblocks`) — см. раздел 12. Вызов: `method=awzaitech.upload` (multipart с файлом в поле `file` **или** JSON с `url`/`proxy` для скачивания на сервере; `.gz` распаковывается автоматически), `method=awzaitech.iblocks`. Пример:
+Методы генерируются хуком `awz.allxls` (`GenHook`) под кодом `awzaitech` (методы `upload`/`iblocks`) — см. раздел 12. Вызов: `method=awzaitech.upload` (multipart с файлом в поле `file`, JSON с `url`/`proxy` для скачивания на сервере или JSON с `content_b64`+`name` — файл base64-строкой; `.gz` распаковывается автоматически), `method=awzaitech.iblocks`. Пример:
 
 ```
 POST https://utf8.zahalski.dev/bitrix/services/main/ajax.php?action=awz:bxorm.api.hook.call&app=5&key=1|p2B2mYe4N6Sau1DJ5dVl0&method=awzaitech.upload

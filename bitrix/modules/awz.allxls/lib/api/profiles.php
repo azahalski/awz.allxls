@@ -975,11 +975,26 @@ class Profiles extends \Bitrix\Main\Engine\Controller {
      * @param array $customFields кастомные поля (NAME + CODE), сопоставление по коду
      * @return array|null
      */
-    public function saveSettingsAction(int $id = 0, array $sheets = [], array $customFields = [], string $auto_props = '', array $cat_bind = [])
+    public function saveSettingsAction(int $id = 0, array $sheets = [], array $customFields = [], string $auto_props = '', array $cat_bind = [], string $sheets_json = '', string $custom_fields_json = '', string $cat_bind_json = '')
     {
         $id = (int)$id;
         if ($this->cronLockedGuard($id)) return null;
         if ($this->processNotDoneGuard($id)) return null;
+        // хуки (awz.api) не биндят вложенные массивы вида sheets[SHEET1][COLUMNS][col_1][MAPS][]
+        // из POST — альтернативный вход: те же структуры одной JSON-строкой
+        // (json-параметры применяются только если соответствующий массив не передан)
+        if ($sheets_json !== '' && !$sheets) {
+            $decoded = json_decode((string)$sheets_json, true);
+            if (is_array($decoded)) $sheets = $decoded;
+        }
+        if ($custom_fields_json !== '' && !$customFields) {
+            $decoded = json_decode((string)$custom_fields_json, true);
+            if (is_array($decoded)) $customFields = $decoded;
+        }
+        if ($cat_bind_json !== '' && !$cat_bind) {
+            $decoded = json_decode((string)$cat_bind_json, true);
+            if (is_array($decoded)) $cat_bind = $decoded;
+        }
         if ($id <= 0) {
             $this->addError(new \Bitrix\Main\Error(
                 Loc::getMessage('AWZ_ALLXLS_API_PROFILES_NOT_FOUND'),

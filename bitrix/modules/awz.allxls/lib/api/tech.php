@@ -79,7 +79,7 @@ class Tech extends \Bitrix\Main\Engine\Controller {
      * @param string $proxy прокси для скачивания по url — http(s)://user:pass@host:port
      * @return array|null {file_path, name, size}
      */
-    public function uploadAction(array $file = [], string $url = '', string $folder = '', string $proxy = '')
+    public function uploadAction(array $file = [], string $url = '', string $folder = '', string $proxy = '', string $content_b64 = '', string $name = '')
     {
         // проверка прав модуля: экшен недоступен «просто авторизованному» пользователю
         $hasRight = false;
@@ -92,6 +92,9 @@ class Tech extends \Bitrix\Main\Engine\Controller {
         }
 
         $isUrl = (trim((string)$url) !== '');
+        // третий режим: содержимое файла base64-строкой — для хуков (awz.api),
+        // multipart там недоступен; приоритет: url → file (multipart) → content_b64
+        $isB64 = (!$isUrl && trim((string)$content_b64) !== '');
         $tmpPath = '';
         $origName = '';
 
@@ -126,10 +129,28 @@ class Tech extends \Bitrix\Main\Engine\Controller {
             if ($origName === '' || $origName === '/') {
                 $origName = 'download_'.date('YmdHis');
             }
+        } elseif ($isB64) {
+            // режим base64: имя файла обязательно (по нему определяется расширение)
+            $origName = trim((string)$name);
+            if ($origName === '') {
+                $this->addError(new Error('Не передано имя файла (параметр name)', 'FILE_NAME_EMPTY'));
+                return null;
+            }
+            $decoded = base64_decode((string)$content_b64, true);
+            if ($decoded === false || $decoded === '') {
+                $this->addError(new Error('Некорректный base64 или пустой файл', 'FILE_EMPTY'));
+                return null;
+            }
+            $tmpPath = tempnam(sys_get_temp_dir(), 'awzxls_');
+            if (!$tmpPath || @file_put_contents($tmpPath, $decoded) === false) {
+                $this->addError(new Error('Не удалось сохранить временный файл', 'TMP_FAIL'));
+                return null;
+            }
+            unset($decoded);
         } else {
             // режим multipart
             if (!is_array($file) || empty($file['tmp_name'])) {
-                $this->addError(new Error('Не передан файл (поле file, multipart) или url', 'FILE_EMPTY'));
+                $this->addError(new Error('Не передан файл (поле file, multipart), url или content_b64+name', 'FILE_EMPTY'));
                 return null;
             }
             $err = (int)($file['error'] ?? \UPLOAD_ERR_OK);
@@ -178,7 +199,13 @@ class Tech extends \Bitrix\Main\Engine\Controller {
                 $name = pathinfo($name, PATHINFO_FILENAME);
                 $ext = $innerExt;
             } else {
-                $ext = 'csv'; // без известного внутреннего расширения считаем CSV
+                // раньше молча считали содержимое CSV — файл не того типа
+                // ломал импорт на разборе; теперь явная ошибка с подсказкой
+                $this->addError(new Error(
+                    'Не удалось определить тип данных внутри .gz — переименуйте файл в <имя>.csv.gz / .xlsx.gz / .xls.gz',
+                    'GUNZIP_EXT_UNKNOWN'
+                ));
+                return null;
             }
             $needGunzip = true;
         }
@@ -202,20 +229,19 @@ class Tech extends \Bitrix\Main\Engine\Controller {
         $absPath = $absDir.$fileName;
 
         if ($needGunzip) {
-            // gzdecode в итоговый файл
-            $content = @file_get_contents('compress.zlib://'.$tmpPath);
-            if ($isUrl) @unlink($tmpPath);
-            if ($content === false) {
-                $this->addError(new Error('Не удалось распаковать .gz файл', 'GUNZIP_FAIL'));
+            // распаковка потоково (порциями gzread) — большие файлы не грузятся
+            // в память целиком (file_get_contents('compress.zlib://') грузил весь
+            // файл в память и молча отдавал обрезанные данные при нехватке лимита)
+            $unpacked = ProfilesHelper::gunzipFile($tmpPath, $absPath);
+            if ($isUrl || $isB64) @unlink($tmpPath);
+            if (!$unpacked) {
+                @unlink($absPath); // недописанный/пустой файл не оставляем
+                $this->addError(new Error('Не удалось распаковать .gz файл (файл не gzip, поврежден или пуст)', 'GUNZIP_FAIL'));
                 return null;
             }
-            if (@file_put_contents($absPath, $content) === false) {
-                $this->addError(new Error('Не удалось сохранить файл', 'FILE_SAVE_FAIL'));
-                return null;
-            }
-            unset($content);
-        } elseif ($isUrl) {
-            // скачивание во временный файл уже выполнено — переносим в upload
+        } elseif ($isUrl || $isB64) {
+            // скачивание по ссылке / base64 — во временный файл уже записаны,
+            // переносим в upload
             if (!@rename($tmpPath, $absPath)) {
                 $ok = @copy($tmpPath, $absPath);
                 @unlink($tmpPath);
