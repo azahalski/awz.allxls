@@ -473,6 +473,11 @@ class Pimport extends Chain\Rules {
                 $finRow = ProfilesTable::getById($id)->fetch();
                 $finSettings = is_array($finRow['SETTINGS'] ?? null) ? $finRow['SETTINGS'] : [];
                 if ($this->finishPending($finSettings)) {
+                    // даты пропущенных по хешу/без изменений строк (очередь
+                    // touch) сбрасываются ДО фазы финализации: иначе отбор
+                    // устаревших элементов увидит старые TIMESTAMP_X элементов,
+                    // присутствующих в файле, и деактивирует их
+                    $this->flushTouchQueue();
                     $this->finishPhase = true;
                     $step['done'] = false;
                     $last = $step;
@@ -701,8 +706,27 @@ class Pimport extends Chain\Rules {
         $base = \Awz\Allxls\Services\iblock::getFinishStartedThreshold($id, $scopeSection, $iblockId);
         if ($base <= 0) $base = (int)($process['RUN_STARTED'] ?? 0);
         $ts = $base > 0 ? $base - 60 : 0;
+        if ($ts > 0) {
+            // выравнивание порога на часы БД: touch в sql-режиме ставит
+            // TIMESTAMP_X = NOW() СУБД, а порог считается по часам PHP —
+            // при расхождении часов (например, UTC у MySQL) элементы,
+            // обновленные во время прогона, попадали под порог как «устаревшие»
+            $ts -= \Awz\Allxls\Services\iblock::getDbClockOffset();
+        }
         $this->persistFinishState($id, ['FINISH_TS' => $ts]);
         return $ts;
+    }
+
+    /**
+     * Значение фильтра порога TIMESTAMP_X для старого ядра (GetList):
+     * строка в сайтеом формате. Объект DateTime старое ядро приводит
+     * к строке формата культуры ('DD.MM.YYYY HH:MI:SS'), которую MySQL
+     * в сравнении с DATETIME трактует неверно — под условие попадали
+     * все элементы подряд.
+     */
+    protected function finishThresholdValue(int $thresholdTs): string
+    {
+        return (string)\ConvertTimeStamp($thresholdTs, 'FULL');
     }
 
     /**
@@ -780,6 +804,11 @@ class Pimport extends Chain\Rules {
         $deadline = $deadline > 0 ? $deadline : microtime(true) + self::FINISH_STEP_TIME_LIMIT;
         $timeLimited = false;
 
+        // прогресс фазы финализации для UI (файл прочитан ~на 95%):
+        // остаток кандидатов обеих подфаз по счетчику b_iblock_element
+        $cleanTotal = (int)($process['FINISH_CLEAN_TOTAL'] ?? 0);
+        $propTotal = (int)($process['FINISH_PROP_TOTAL'] ?? 0);
+
         // --- подфаза 1: очистка устаревших элементов ---
         $cleanDone = (string)($process['FINISH_CLEAN_DONE'] ?? '') === 'Y';
         if (!$cleanDone) {
@@ -789,7 +818,14 @@ class Pimport extends Chain\Rules {
                 $this->persistFinishState($id, ['FINISH_CLEAN_DONE' => 'Y']);
             } else {
                 $lastId = (int)($process['FINISH_CLEAN_LAST_ID'] ?? 0);
-                $threshold = \Bitrix\Main\Type\DateTime::createFromTimestamp($thresholdTs);
+                if ($cleanTotal <= 0) {
+                    // общий объем подфазы фиксируется один раз (стабильный знаменатель прогресса)
+                    $cleanTotal = max(1, $this->finishCountElements(
+                        $iblockId, $thresholdTs, 0, $mode === 'deactivate', false
+                    ));
+                    $this->persistFinishState($id, ['FINISH_CLEAN_TOTAL' => $cleanTotal]);
+                }
+                $threshold = $this->finishThresholdValue($thresholdTs);
                 $filter = [
                     'IBLOCK_ID' => $iblockId,
                     '<=TIMESTAMP_X' => $threshold,
@@ -886,9 +922,15 @@ class Pimport extends Chain\Rules {
                 }
             } elseif (!$timeLimited) {
                 $lastId = (int)($process['FINISH_PROP_LAST_ID'] ?? 0);
+                if ($propTotal <= 0) {
+                    $propTotal = max(1, $this->finishCountElements(
+                        $iblockId, $thresholdTs, 0, false, true
+                    ));
+                    $this->persistFinishState($id, ['FINISH_PROP_TOTAL' => $propTotal]);
+                }
                 $filter = [
                     'IBLOCK_ID' => $iblockId,
-                    '<TIMESTAMP_X' => \Bitrix\Main\Type\DateTime::createFromTimestamp($thresholdTs),
+                    '<TIMESTAMP_X' => $this->finishThresholdValue($thresholdTs),
                     '>ID' => $lastId,
                 ];
                 $upd = 0;
@@ -949,6 +991,35 @@ class Pimport extends Chain\Rules {
         if ($cleanDone && $propDone) {
             $this->persistFinishState($id, ['FINISH_DONE' => 'Y']);
         }
+
+        // процент фазы финализации: файл прочитан (~95%), остаток кандидатов
+        // обеих подфаз распределяет диапазон 95..100 (done — ровно 100)
+        $finishPercent = 100.0;
+        if (!($cleanDone && $propDone)) {
+            $totalAll = max(1, $cleanTotal + $propTotal);
+            $doneAll = 0;
+            if ($cleanDone) {
+                $doneAll += $cleanTotal;
+            } elseif ($cleanTotal > 0) {
+                $cleanRemain = $this->finishCountElements(
+                    $iblockId, $thresholdTs,
+                    (int)($process['FINISH_CLEAN_LAST_ID'] ?? 0),
+                    $mode === 'deactivate', false
+                );
+                if ($cleanRemain >= 0) $doneAll += max(0, $cleanTotal - min($cleanTotal, $cleanRemain));
+            }
+            if ($propDone) {
+                $doneAll += $propTotal;
+            } elseif ($propTotal > 0) {
+                $propRemain = $this->finishCountElements(
+                    $iblockId, $thresholdTs,
+                    (int)($process['FINISH_PROP_LAST_ID'] ?? 0),
+                    false, true
+                );
+                if ($propRemain >= 0) $doneAll += max(0, $propTotal - min($propTotal, $propRemain));
+            }
+            $finishPercent = min(99.9, 95.0 + 4.9 * ($doneAll / $totalAll));
+        }
         Logger::info(
             'Шаг финализации импорта (опции после завершения)',
             [
@@ -964,6 +1035,7 @@ class Pimport extends Chain\Rules {
 
         return [
             'done' => ($cleanDone && $propDone),
+            'percent' => $finishPercent,
             'processed' => $processed,
             'item' => null,
             'errors' => is_array($this->processErrors) ? $this->processErrors : [],
@@ -974,6 +1046,40 @@ class Pimport extends Chain\Rules {
                 'time_limited' => $timeLimited,
             ],
         ];
+    }
+
+    /**
+     * Количество кандидатов подфазы финализации (b_iblock_element):
+     * элементы инфоблока с TIMESTAMP_X до порога (строго/нестрого) после
+     * курсора ID; для deactivate — только активные. Ошибка БД → -1
+     * (прогресс в этом шаге не считается).
+     */
+    protected function finishCountElements(
+        int $iblockId, int $thresholdTs, int $lastId, bool $activeOnly, bool $strict
+    ): int {
+        if ($iblockId <= 0 || $thresholdTs <= 0) return 0;
+        try {
+            $connection = \Bitrix\Main\Application::getConnection();
+            $helper = $connection->getSqlHelper();
+            // та же строка порога, что и в фильтре GetList (сайтеый формат),
+            // переведенная в формат БД — чтобы счетчик совпадал с отбором
+            $thresholdValue = $this->finishThresholdValue($thresholdTs);
+            $threshold = \Bitrix\Main\Type\DateTime::createFromUserTime($thresholdValue);
+            $sql = 'SELECT COUNT(*) AS CNT FROM b_iblock_element'
+                . ' WHERE IBLOCK_ID = ' . (int)$iblockId
+                . ' AND ' . $helper->quoteFieldName('TIMESTAMP_X') . ' '
+                . ($strict ? '<' : '<=') . ' \''
+                . $helper->forSql($threshold->format('Y-m-d H:i:s')) . '\''
+                . ' AND ID > ' . (int)$lastId
+                . ($activeOnly ? ' AND ' . $helper->quoteFieldName('ACTIVE') . ' = \'Y\'' : '');
+            $row = $connection->query($sql)->fetch();
+            return (int)($row['CNT'] ?? 0);
+        } catch (\Throwable $e) {
+            Logger::warning('Не удалось посчитать кандидатов фазы финализации', [
+                'error' => $e->getMessage(),
+            ]);
+            return -1;
+        }
     }
 
     /**
@@ -3485,6 +3591,14 @@ class Pimport extends Chain\Rules {
                 $tSave = 0.0;
                 $elementId = (string)($existingData['ID'] ?? '');
                 $this->processStats['Пропущено: без изменений'] = (int)($this->processStats['Пропущено: без изменений'] ?? 0) + 1;
+                // элемент без изменений тоже «присутствует в файле»: при активных
+                // финишных опциях дату изменения обновляем (очередь touch, батч в
+                // конце хита) — иначе очистка устаревших элементов деактивирует
+                // его как «не было в файле» (TIMESTAMP_X старше порога старта)
+                if ((int)$existingData['ID'] > 0
+                    && $this->finishCleanActive((array)($this->profileData['SETTINGS'] ?? []))) {
+                    $this->touchQueue[(string)$entityId][(int)$existingData['ID']] = true;
+                }
             }
         } else {
             // хеш финальных значений полей нового элемента (для дедупликации
@@ -4517,8 +4631,11 @@ class Pimport extends Chain\Rules {
                 $runStarted = (int)($settings['PROCESS']['RUN_STARTED'] ?? 0);
             }
             if ($runStarted > 0) {
-                // элементы, не обновлявшиеся с момента порога
-                $filter['<TIMESTAMP_X'] = \Bitrix\Main\Type\DateTime::createFromTimestamp($runStarted);
+                // элементы, не обновлявшиеся с момента порога (строка в сайтеом
+                // формате — объект DateTime старое ядро в фильтре трактует неверно);
+                // порог выравнивается на часы БД (touch в sql-режиме = NOW() СУБД)
+                $runStarted -= \Awz\Allxls\Services\iblock::getDbClockOffset();
+                $filter['<TIMESTAMP_X'] = (string)\ConvertTimeStamp($runStarted, 'FULL');
             }
             $updated = 0;
             $lastId = 0;

@@ -321,6 +321,7 @@ class Profiles extends \Bitrix\Main\Engine\Controller {
                 'HASH_TYPE', 'HASH_MEM_CACHE', 'HASH_USED_COLUMNS',
                 'STEP_BY_STEP', 'CRON_MODE',
                 'FINISH_CLEAN_DONE', 'FINISH_CLEAN_LAST_ID', 'FINISH_CLEAN_LAST_RUN',
+                'FINISH_CLEAN_TOTAL', 'FINISH_PROP_TOTAL', 'FINISH_TS',
                 'EXPORT_ROTATION_SECRET',
             ], true)) {
                 continue;

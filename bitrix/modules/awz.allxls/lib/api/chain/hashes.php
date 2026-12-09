@@ -37,9 +37,31 @@ class Hashes extends Stats {
         Logger::debug('Фаза импорта: '.$phase, $context + ['profile_id' => $profileId, 'phase' => $phase]);
     }
 
+    /**
+     * Активны ли финишные опции профиля (очистка устаревших элементов
+     * и/или свойство по завершении): при активных опциях элементы,
+     * присутствующие в файле, должны получать актуальный TIMESTAMP_X
+     * даже без опции SYSTEM_REPLACE_DATE — иначе финишная очистка
+     * считает их «устаревшими» (не было в файле) и деактивирует/удаляет.
+     */
+    protected function finishCleanActive(array $settings): bool
+    {
+        if ((string)($settings['DEST_TYPE'] ?? '') !== 'iblock') {
+            return false;
+        }
+        $mode = (string)($settings['FINISH_CLEAN_MODE'] ?? '');
+        if (in_array($mode, ['deactivate', 'delete'], true)) {
+            return true;
+        }
+        $propCode = strtoupper(trim((string)($settings['FINISH_SET_PROP_CODE'] ?? '')));
+        $propCode = preg_replace('/^PROPERTY_/', '', $propCode);
+        return $propCode !== '';
+    }
+
     protected function touchHashElement(int $profileId, string $rowHash, array $settings): void
 {
-    if ((string)($settings['SYSTEM_REPLACE_DATE'] ?? 'N') !== 'Y') {
+    $finishActive = $this->finishCleanActive($settings);
+    if ((string)($settings['SYSTEM_REPLACE_DATE'] ?? 'N') !== 'Y' && !$finishActive) {
         return;
     }
     $__perfT0 = microtime(true);
@@ -66,8 +88,13 @@ class Hashes extends Stats {
         $destType = (string)($settingsAll['DEST_TYPE'] ?? '');
         $entityId = $this->profileEntityId($settingsAll);
         if ($entityId <= 0) return;
-        // способ обновления даты: 'sql' — прямой UPDATE, 'update' — старое ядро
+        // способ обновления даты: 'sql' — прямой UPDATE, 'update' — старое ядро;
+        // при активации только финишными опциями (без SYSTEM_REPLACE_DATE) —
+        // всегда sql-режим (быстрый батч в конце хита)
         $touchMode = ((string)($settings['SYSTEM_REPLACE_DATE_MODE'] ?? 'update') === 'sql') ? 'sql' : 'update';
+        if ($finishActive && (string)($settings['SYSTEM_REPLACE_DATE'] ?? 'N') !== 'Y') {
+            $touchMode = 'sql';
+        }
         if ($touchMode === 'sql') {
             // SQL-режим: ID копятся в очередь и сбрасываются одним
             // UPDATE ... IN в конце хита (flushTouchQueue) — вместо

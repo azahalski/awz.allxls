@@ -3576,6 +3576,26 @@ class iblock implements Base
     }
 
     /**
+     * Смещение часов БД относительно PHP (сек): touch в sql-режиме ставит
+     * TIMESTAMP_X = NOW() СУБД, порог финализации считается по часам PHP —
+     * при расхождении (например, UTC у MySQL) свежие элементы попадали
+     * под порог. Порог корректируется: threshold -= offset (положительный
+     * offset — часы БД отстают от PHP). Ошибка БД → 0.
+     */
+    public static function getDbClockOffset(): int
+    {
+        try {
+            $connection = \Bitrix\Main\Application::getConnection();
+            $dbNow = (int)$connection->queryScalar(
+                'SELECT UNIX_TIMESTAMP('.$connection->getSqlHelper()->getCurrentDateTimeFunction().')'
+            );
+            return time() - $dbNow;
+        } catch (\Throwable $e) {
+            return 0;
+        }
+    }
+
+    /**
      * Агент очистки устаревших элементов инфоблока (опции FINISH_CLEAN_*).
      * Удаляет или деактивирует элементы, не обновлявшиеся с момента запуска
      * (RUN_STARTED) завершенных профилей: охват — текущий профиль или все
@@ -3610,7 +3630,12 @@ class iblock implements Base
                 ? (int)($profile['SECTION_ID'] ?? 0) : null;
             $thresholdTs = self::getFinishStartedThreshold($profileId, $scopeSection, $iblockId);
             if ($thresholdTs <= 0) return '';
-            $threshold = \Bitrix\Main\Type\DateTime::createFromTimestamp($thresholdTs);
+            // выравнивание на часы БД + строка в сайтеом формате: объект
+            // DateTime старое ядро приводит к 'DD.MM.YYYY HH:MI:SS', MySQL
+            // в сравнении с DATETIME трактует ее неверно — под условие
+            // попадали все элементы подряд
+            $thresholdTs -= self::getDbClockOffset();
+            $threshold = (string)\ConvertTimeStamp($thresholdTs, 'FULL');
 
             // кандидаты: элементы старше порога, после курсора последнего
             // обработанного ID (прогресс между шагами агента)
