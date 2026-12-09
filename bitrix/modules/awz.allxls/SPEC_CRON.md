@@ -1,4 +1,4 @@
-﻿# SPEC — cron (`awz.allxls`)
+# SPEC — cron (`awz.allxls`)
 
 Полная спецификация cron-запуска профилей (агент Bitrix / CLI / heartbeat). Общий каркас — в `AGENTS.md`.
 
