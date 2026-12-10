@@ -1,58 +1,16 @@
 {
   "success": true,
-  "requestId": "awz.allxls-1796831453",
+  "requestId": "awz.allxls-1796854076",
   "data": {
     "vulnerabilities": [
       {
-        "file": "lib/maprules.php",
-        "line": "395-396",
-        "type": "Regex Injection",
-        "severity": "medium",
-        "description": "Подтверждена регулярная инъекция в MapRules::checkOperator(). Метод принимает $value из настроек правил сопоставления профиля импорта (SETTINGS.RULES[...][ACTION_VALUE]) и передаёт его напрямую в preg_match($value, $subject) без валидации или экранирования PCRE-разделителя/модификаторов. Значение настраивается через UI мастера импорта (шаг 3, диалог правил обработки) авторизованным оператором. Subject — данные из импортируемого файла (CSV/XLSX/XML/JSON), которые обычно неконтролируемы при загрузке с внешнего источника. Два вектора: 1) ReDoS — паттерн с катастрофическим бэктрекингом вешает PHP-процесс при обработке каждой ячейки; 2) Обход логической фильтрации модуля.",
-        "recommendation": "Валидировать длину и сложность regex-паттерна. Ограничить максимальную длину VALUE в правиле (например 200 символов). Установить ограничение pcre.backtrack_limit для изоляции процесса.",
-        "fix": "case 'regex': {\n                if ($value === '') return false;\n                $sanitized = str_replace(['\\\\', '.', '*', '+', '?', '^', '$', '(', ')', '{', '}', '|', '[', ']'],\n                    ['\\\\\\\\', '\\\\.\\\\.', '\\\\*', '\\\\+', '\\\\?', '\\\\^', '\\\\$', '\\\\(', '\\\\)', '\\\\{', '\\\\}', '\\\\|', '\\\\[', '\\\\]'], $value);\n                $prevLimit = ini_get('pcre.backtrack_limit');\n                if ((int)$prevLimit > 1000000) ini_set('pcre.backtrack_limit', '1000000');\n                $result = @preg_match('/' . $sanitized . '/', $subject);\n                if ((int)$prevLimit > 1000000) ini_set('pcre.backtrack_limit', $prevLimit);\n                return $result !== false && (bool)$result;\n            }\n            case 'not_regex': {\n                if ($value === '') return true;\n                $sanitized = str_replace(['\\\\', '.', '*', '+', '?', '^', '$', '(', ')', '{', '}', '|', '[', ']'],\n                    ['\\\\\\\\', '\\\\.\\\\.', '\\\\*', '\\\\+', '\\\\?', '\\\\^', '\\\\$', '\\\\(', '\\\\)', '\\\\{', '\\\\}', '\\\\|', '\\\\[', '\\\\]'], $value);\n                $prevLimit = ini_get('pcre.backtrack_limit');\n                if ((int)$prevLimit > 1000000) ini_set('pcre.backtrack_limit', '1000000');\n                $result = @preg_match('/' . $sanitized . '/', $subject);\n                if ((int)$prevLimit > 1000000) ini_set('pcre.backtrack_limit', $prevLimit);\n                return $result === false || !(bool)$result;\n            }",
-        "reviewed": {
-          "oldSeverity": "medium",
-          "newSeverity": "medium",
-          "changed": false,
-          "category": "kept-as-reported",
-          "versionScope": "current",
-          "version": "current",
-          "currentVersionRelevance": "present-in-current-scan",
-          "action": "fix",
-          "confidence": "medium",
-          "rationale": "Severity left unchanged after review; no stronger Bitrix/BUS-specific downgrade condition was identified from the journal text alone."
-        }
-      },
-      {
-        "file": "lib/helper/profileshelper.php",
-        "line": "652-713",
-        "type": "SSRF",
-        "severity": "medium",
-        "description": "Подтверждена SSRF в ProfilesHelper::downloadUrl() (стратическая функция загрузки файлов по внешней ссылке). Функция инициирует cURL-запрос к произвольной URL без валидации хоста или IP-адреса назначения. Для не-FTPS путей (plain HTTP/FTP) защита отсутствует полностью — нет проверки на loopback/private IP-диапазоны, DNS rebinding, protocol-relative ссылки. CURLOPT_FOLLOWLOCATION=true разрешает редиректы на любые адреса. Вызывается автоматически cron-агентом и вручную при refreshProfileSource. Blind SSRF (ответ не возвращается клиенту), но используется для сканирования внутренней сети и достижения внутренних сервисов при настройке FILE_PATH профиля авторизованным оператором. В отличие от аналогичной функции в tech.php, которая использует isAllowedRemoteUrl() с проверкой по FILTER_VALIDATE_IP и DNS-resolve — здесь такой защиты нет.",
-        "recommendation": "Добавить валидацию URL и IP-адреса назначения, как в tech.php::isAllowedRemoteUrl(): запрет loopback, private, link-local диапазонов. Проверять DNS-resolve результат против разрешённых IP. Добавить CURLOPT_PROTOCOLS.",
-        "fix": "// В начале downloadUrl(), перед curl_init:\n        if (!$this->isAllowedRemoteUrl($url)) return false;\n\n// Добавить метод (копировать из TechController):\n        protected function isAllowedRemoteUrl(string $url): bool {\n            $p = parse_url((string)$url);\n            if (!$p || empty($p['scheme']) || empty($p['host'])) return false;\n            if (!in_array(strtolower($p['scheme']), ['http', 'https'], true)) return false;\n            $host = $p['host'];\n            $ips = [];\n            if (filter_var($host, FILTER_VALIDATE_IP)) { $ips[] = $host; }\n            else {\n                $records = @dns_get_record($host, DNS_A | DNS_AAAA);\n                if (is_array($records)) foreach ($records as $rec) {\n                    if (!empty($rec['ip'])) $ips[] = $rec['ip'];\n                    if (!empty($rec['ipv6'])) $ips[] = $rec['ipv6'];\n                }\n            }\n            foreach ($ips as $ip) {\n                if (!filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_RES_RANGE | FILTER_FLAG_NO_PRIV_RANGE)) return false;\n            }\n            return true;\n        }",
-        "reviewed": {
-          "oldSeverity": "medium",
-          "newSeverity": "medium",
-          "changed": false,
-          "category": "kept-as-reported",
-          "versionScope": "current",
-          "version": "current",
-          "currentVersionRelevance": "present-in-current-scan",
-          "action": "fix",
-          "confidence": "medium",
-          "rationale": "Severity left unchanged after review; no stronger Bitrix/BUS-specific downgrade condition was identified from the journal text alone."
-        }
-      },
-      {
         "file": "lib/api/profiles.php",
-        "line": "49-99",
+        "line": "46-103",
         "type": "CSRF",
         "severity": "medium",
-        "description": "Подтверждена CSRF-уязвимость на state-changing action контроллера Profiles (save, copy, clearhashes — configureActions lines 49-99). Все три action имеют prefilters только с Authentication и CloseSession, без ActionFilter\\Csrf. saveAction сохраняет базовые поля профиля (имя, активный статус, секция, описание, тип), copyAction создаёт дубликат профиля со всеми его настройками, clearhashes удаляет хеш-данные профиля (сбрасывает дедупликацию). Любой авторизованный оператор с соответствующими правами может быть обман csrf-атакой.",
-        "recommendation": "Добавить new ActionFilter\\Csrf() в prefilters всех state-changing actions. Добавить HttpMethod(POST).",
-        "fix": "'save'=>[\n                'prefilters' => [\n                    new ActionFilter\\Authentication(),\n                    new ActionFilter\\HttpMethod([ActionFilter\\HttpMethod::METHOD_POST]),\n                    new ActionFilter\\Csrf(),\n                    new ActionFilter\\CloseSession(),\n                ]\n            ],\n            'copy'=>[\n                'prefilters' => [\n                    new ActionFilter\\Authentication(),\n                    new ActionFilter\\HttpMethod([ActionFilter\\HttpMethod::METHOD_POST]),\n                    new ActionFilter\\Csrf(),\n                    new ActionFilter\\CloseSession(),\n                ]\n            ],\n            'clearhashes'=>[\n                'prefilters' => [\n                    new ActionFilter\\Authentication(),\n                    new ActionFilter\\HttpMethod([ActionFilter\\HttpMethod::METHOD_POST]),\n                    new ActionFilter\\Csrf(),\n                    new ActionFilter\\CloseSession(),\n                ]\n            ]",
+        "description": "Подтверждена уязвимость CSRF в контроллере Profiles API. Метод configureActions() (строки 46-103) явно определяет prefilters для всех state-changing действий (save, forward, cronsave, cronstatus, externalinfo, externals, filecachestatus, copy, clearhashes) — во всех случаях указан только ActionFilter\\Authentication и ActionFilter\\CloseSession, но отсутствует ActionFilter\\Csrf. Любой авторизованный администратор модуля может быть принуждён выполнить любое state-changing действие путём отправки формы с автоотправкой на API-эндпоинт из произвольного сайта. Например: POST на awz:allxls.api.profiles.copy с параметром id=<чужой_профиль> скопирует чужой профиль; awz:allxls.api.profiles.cronsave сохранит произвольные настройки cron другого профиля.",
+        "recommendation": "Добавить new ActionFilter\\Csrf() в prefilters для всех state-changing actions (save, copy, cronsave, cronstatus, externalinfo, externals, filecachestatus, clearhashes). Для read-only actions (settings, fields, sectree) Csrf не обязателен.",
+        "fix": "Before:\n'copy'=>[\n    'prefilters' => [\n        new ActionFilter\\Authentication(),\n        new ActionFilter\\CloseSession(),\n    ]\n]\n\nAfter:\n'copy'=>[\n    'prefilters' => [\n        new ActionFilter\\Authentication(),\n        new ActionFilter\\HttpMethod([HttpMethod::METHOD_POST]),\n        new ActionFilter\\Csrf(),\n        new ActionFilter\\CloseSession(),\n    ]\n]",
         "reviewed": {
           "oldSeverity": "medium",
           "newSeverity": "medium",
@@ -68,33 +26,12 @@
       },
       {
         "file": "lib/api/pimport.php",
-        "line": "240-245",
+        "line": "237-247",
         "type": "CSRF",
         "severity": "medium",
-        "description": "Подтверждена CSRF-уязвимость на action import контроллера Pimport (configureActions lines 240-245). Экшн awz:allxls.api.pimport.import обрабатывает пошаговый импорт строк файла в инфоблок, создавая/обновляя大量 элементов. Prefilters содержат только Authentication и CloseSession — отсутствует ActionFilter\\Csrf. Авторизованный пользователь с правом IMPORT_LOAD может быть обман вредоносной страницей, которая отправит POST-запрос к этому endpoint.",
-        "recommendation": "Добавить new ActionFilter\\Csrf() в prefilters action import.",
-        "fix": "'import' => [\n                'prefilters' => [\n                    new ActionFilter\\Authentication(),\n                    new ActionFilter\\HttpMethod([ActionFilter\\HttpMethod::METHOD_POST]),\n                    new ActionFilter\\Csrf(),\n                    new ActionFilter\\CloseSession(),\n                ]\n            ]",
-        "reviewed": {
-          "oldSeverity": "medium",
-          "newSeverity": "medium",
-          "changed": false,
-          "category": "csrf-state-change",
-          "versionScope": "current",
-          "version": "current",
-          "currentVersionRelevance": "present-in-current-scan",
-          "action": "add-sessid-and-owner-checks",
-          "confidence": "medium",
-          "rationale": "Kept as medium because the finding describes state change without check_bitrix_sessid; raise only if cross-user deletion or higher-impact state change is confirmed."
-        }
-      },
-      {
-        "file": "lib/api/genhook.php",
-        "line": "24-35",
-        "type": "CSRF",
-        "severity": "medium",
-        "description": "Подтверждена CSRF-уязвимость на action create/delete контроллера Genhook (configureActions lines 24-35). Оба action имеют prefilters только с Authentication и CloseSession, без ActionFilter\\Csrf. createAction генерирует PHP-хук и методы в awz.bxorm, deleteAction удаляет сгенерированный хук. Защищены AccessController::isEditSettings() (админский доступ), но отсутствие CSRF-токена означает что любой авторизованный администратор может быть обман вредоносной страницей.",
-        "recommendation": "Добавить new ActionFilter\\Csrf() и HttpMethod(POST) в prefilters обоих actions.",
-        "fix": "'create'=>[\n                'prefilters' => [\n                    new ActionFilter\\Authentication(),\n                    new ActionFilter\\HttpMethod([ActionFilter\\HttpMethod::METHOD_POST]),\n                    new ActionFilter\\Csrf(),\n                    new ActionFilter\\CloseSession(),\n                ]\n            ],\n            'delete'=>[\n                'prefilters' => [\n                    new ActionFilter\\Authentication(),\n                    new ActionFilter\\HttpMethod([ActionFilter\\HttpMethod::METHOD_POST]),\n                    new ActionFilter\\Csrf(),\n                    new ActionFilter\\CloseSession(),\n                ]\n            ]",
+        "description": "Подтверждена уязвимость CSRF в контроллере Pimport API. Метод configureActions() (строки 237-247) определяет только Authentication и CloseSession для действия import. Дополнительно processBeforeAction (строка 217) проверяет права доступа, но также не добавляет Csrf. Действия runPause, historyclear, runFinish — вообще не имеют конфигурации в configureActions и работают через дефолтные механизмы Engine без явной CSRF-защиты. Злоумышленник может заставить администатора остановить текущий прогон импорта, сбросить историю или запустить импорт без ведома.",
+        "recommendation": "Добавить ActionFilter\\Csrf() в prefilters для action import. Убедиться что все остальные публичные методы класса (runPauseAction, historyclearAction, runFinishAction) также защищены csrf-токеном через explicit configureActions запись.",
+        "fix": "Before:\n'import' => [\n    'prefilters' => [\n        new ActionFilter\\Authentication(),\n        new ActionFilter\\CloseSession(),\n    ]\n]\n\nAfter:\n'import' => [\n    'prefilters' => [\n        new ActionFilter\\Authentication(),\n        new ActionFilter\\HttpMethod([HttpMethod::METHOD_POST]),\n        new ActionFilter\\Csrf(),\n        new ActionFilter\\CloseSession(),\n    ]\n]",
         "reviewed": {
           "oldSeverity": "medium",
           "newSeverity": "medium",
@@ -110,12 +47,12 @@
       },
       {
         "file": "lib/api/pexport.php",
-        "line": "244-267",
+        "line": "241-269",
         "type": "CSRF",
         "severity": "medium",
-        "description": "Новая находка: CSRF-уязвимость на state-changing action контроллера Pexport (export, savesettings, colsettings — configureActions lines 244-267). Экшн export запускает пошаговую выгрузку элементов в файл (меняет состояние БД через update профиля), savesettings сохраняет настройки экспорта, colsettings изменяет конфигурацию колонок. Все три имеют prefilters только с Authentication и CloseSession, без ActionFilter\\Csrf и HttpMethod. Авторизованный оператор с правом EXPORT_EDIT может быть обман csrf-атакой.",
-        "recommendation": "Добавить new ActionFilter\\Csrf() и HttpMethod(POST) в prefilters export, savesettings, colsettings.",
-        "fix": "'export' => [\n                'prefilters' => [\n                    new ActionFilter\\Authentication(),\n                    new ActionFilter\\HttpMethod([ActionFilter\\HttpMethod::METHOD_POST]),\n                    new ActionFilter\\Csrf(),\n                    new ActionFilter\\CloseSession(),\n                ]\n            ],\n            'savesettings' => [\n                'prefilters' => [\n                    new ActionFilter\\Authentication(),\n                    new ActionFilter\\HttpMethod([ActionFilter\\HttpMethod::METHOD_POST]),\n                    new ActionFilter\\Csrf(),\n                    new ActionFilter\\CloseSession(),\n                ]\n            ],\n            'colsettings' => [\n                'prefilters' => [\n                    new ActionFilter\\Authentication(),\n                    new ActionFilter\\HttpMethod([ActionFilter\\HttpMethod::METHOD_POST]),\n                    new ActionFilter\\Csrf(),\n                    new ActionFilter\\CloseSession(),\n                ]\n            ]",
+        "description": "Подтверждена уязвимость CSRF в контроллере Pexport API. Метод configureActions() (строки 241-269) определяет.prefilters для export, settings, savesettings, colsettings — во всех случаях только Authentication + CloseSession, без Csrf. Любое состояние экспортного процесса может быть изменено атакующим путём CSRF. Например: export — начать выгрузку; finishesettings — изменить параметры сохранения; finish — принудительно завершить экспорты другой пользователя.",
+        "recommendation": "Добавить ActionFilter\\Csrf() в prefilters для states-changing actions export, savesettings, finish. Для read-only actions (settings, colsettings) Csrf опционален.",
+        "fix": "Before:\n'export' => [\n    'prefilters' => [\n        new \\Bitrix\\Main\\Engine\\ActionFilter\\Authentication(),\n        new \\Bitrix\\Main\\Engine\\ActionFilter\\CloseSession(),\n    ]\n]\n\nAfter:\n'export' => [\n    'prefilters' => [\n        new \\Bitrix\\Main\\Engine\\ActionFilter\\Authentication(),\n        new \\Bitrix\\Main\\Engine\\ActionFilter\\HttpMethod([\n            \\Bitrix\\Main\\Engine\\ActionFilter\\HttpMethod::METHOD_POST,\n        ]),\n        new \\Bitrix\\Main\\Engine\\ActionFilter\\Csrf(),\n        new \\Bitrix\\Main\\Engine\\ActionFilter\\CloseSession(),\n    ]\n]",
         "reviewed": {
           "oldSeverity": "medium",
           "newSeverity": "medium",
@@ -128,36 +65,163 @@
           "confidence": "medium",
           "rationale": "Kept as medium because the finding describes state change without check_bitrix_sessid; raise only if cross-user deletion or higher-impact state change is confirmed."
         }
+      },
+      {
+        "file": "lib/api/tech.php",
+        "line": "40-61",
+        "type": "CSRF",
+        "severity": "medium",
+        "description": "Подтверждена уязвимость CSRF в контроллере Tech API. Метод configureActions() (строки 40-61) определяет prefilters для upload и iblocks — только Authentication + CloseSession, без Csrf. Действие upload особенно критично: позволяет загружать файлы в /upload/awz.allxls/import/. Злоумышленник может загрузить файл от имени администратора, отправив форму на endpoing awz:allxls.api.tech.upload из произвольного сайта. UploadAction также содержит собственную AccessController проверку (строка 85), но CSRF не компенсируется.",
+        "recommendation": "Добавить ActionFilter\\Csrf() в prefilters для action upload. Действие iblocks является read-only и может быть исключено из обязательной CSRF-защиты.",
+        "fix": "Before:\n'upload'=>[\n    'prefilters' => [\n        new ActionFilter\\Authentication(),\n        new ActionFilter\\CloseSession(),\n    ]\n]\n\nAfter:\n'upload'=>[\n    'prefilters' => [\n        new ActionFilter\\Authentication(),\n        new ActionFilter\\HttpMethod([HttpMethod::METHOD_POST]),\n        new ActionFilter\\Csrf(),\n        new ActionFilter\\CloseSession(),\n    ]\n]",
+        "reviewed": {
+          "oldSeverity": "medium",
+          "newSeverity": "medium",
+          "changed": false,
+          "category": "csrf-state-change",
+          "versionScope": "current",
+          "version": "current",
+          "currentVersionRelevance": "present-in-current-scan",
+          "action": "add-sessid-and-owner-checks",
+          "confidence": "medium",
+          "rationale": "Kept as medium because the finding describes state change without check_bitrix_sessid; raise only if cross-user deletion or higher-impact state change is confirmed."
+        }
+      },
+      {
+        "file": "lib/helper/profileshelper.php",
+        "line": "655-716",
+        "type": "SSRF",
+        "severity": "low",
+        "description": "Подозрение на blind SSRF в ProfilesHelper::downloadUrl (HTTP-ветка). При скачивании по HTTP/HTTPS (строки 689-716) curl вызывается с CURLOPT_FOLLOWLOCATION => true (строка 696) без CURLOPT_PROTOCOLS ограничения. Атакующий, контролирующий URL внешнего источника профиля (через saveFileAction), может указать URL, сервер которого отвечает редиректом на внутренний IP (metadata.google.internal, 169.254.169.254, 10.0.0.x и т.д.). В отличие от tech.php::downloadUrl (который ручным циклом проверяет каждый redirect через isAllowedRemoteUrl), здесь редиректы обрабатываются автоматически curl'ом без проверки целевого хоста. Прокси URL (параметр $proxy из настроек профиля) также влияет на целевой адрес запроса. Запрос выполняется от имени PHP-процесса (cron/агент), ответ не возвращается атакующему — это blind SSRF.",
+        "recommendation": "Добавить CURLOPT_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS и CURLOPT_REDIR_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS аналогично tech.php::downloadUrl. Кроме того, реализовать ручную проверку redirect URL через dns_get_record + filter_var с проверкой на приватные диапазоны, как сделано в tech.php::isAllowedRemoteUrl.",
+        "fix": "Before:\ncurl_setopt_array($ch, [\n    CURLOPT_FILE => $out,\n    CURLOPT_FOLLOWLOCATION => true,\n    CURLOPT_MAXREDIRS => 5,\n    ...\n]);\n\nAfter:\ncurl_setopt_array($ch, [\n    CURLOPT_FILE => $out,\n    CURLOPT_FOLLOWLOCATION => false, // ручная проверка редиректов\n    CURLOPT_MAXREDIRS => 5,\n    CURLOPT_TIMEOUT => 600,\n    CURLOPT_CONNECTTIMEOUT => 15,\n    CURLOPT_SSL_VERIFYPEER => true,\n    CURLOPT_SSL_VERIFYHOST => 2,\n    CURLOPT_USERAGENT => 'awz.allxls',\n    CURLOPT_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS,\n    CURLOPT_REDIR_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS,\n]);",
+        "reviewed": {
+          "oldSeverity": "low",
+          "newSeverity": "low",
+          "changed": false,
+          "category": "kept-as-reported",
+          "versionScope": "current",
+          "version": "current",
+          "currentVersionRelevance": "present-in-current-scan",
+          "action": "fix",
+          "confidence": "medium",
+          "rationale": "Severity left unchanged after review; no stronger Bitrix/BUS-specific downgrade condition was identified from the journal text alone."
+        }
+      },
+      {
+        "file": "lib/maprules.php",
+        "line": "653-671",
+        "type": "Code Injection",
+        "severity": "low",
+        "description": "Подозрение на RCE через eval в методе formula (MapRules). Строка формулы собирается из ACTION_VALUE правила обработки ($aval), который проходит макроподстановку expandMacros (строка 655), затем форматируется в PHP-код $code = 'return (float)(' . $expr . ');' и执行ляется через eval (строка 665). Защитный regex на строке 658 (/^[0-9\\s\\+\\-\\*\\/\\(\\)\\.]+$/) ограничивает допустимые символы, однако макросы типа #COL_*# и #VALUE# могут раскрыться в значения из CSV-файла, содержащие спецсимволы. На практике regex успешно отсекает опасные конструкции даже после макроподстановки (CSV-данные обычно не содержат +\\-*\\/(). Фактически защищено defense-in-depth.",
+        "recommendation": "Заменить eval на математический парсер (например, nikic/PHPSimpleExpression или собственный простейший парсер токенов). Если eval сохраняется — добавить дополнительный слой валидации: после macro expansion, перед формированием кода, выполнить тот же regex ещё раз и проверить баланс скобок.",
+        "fix": "Before:\n$code = 'return (float)(' . $expr . ');';\ntry {\n    $result = eval($code);\n}\n\nAfter:\nif (!preg_match('/^[0-9\\s\\+\\-\\*\\/\\(\\)\\.]+$/', $expr)) {\n    return $value;\n}\n// Validate balanced parentheses\n$depth = 0;\nforeach (str_split($expr) as $ch) {\n    if ($ch === '(') $depth++;\n    if ($ch === ')') $depth--;\n    if ($depth < 0) return $value;\n}\nif ($depth !== 0) return $value;\n$result = (float)eval('return (' . $expr . ');');",
+        "reviewed": {
+          "oldSeverity": "low",
+          "newSeverity": "low",
+          "changed": false,
+          "category": "kept-as-reported",
+          "versionScope": "current",
+          "version": "current",
+          "currentVersionRelevance": "present-in-current-scan",
+          "action": "fix",
+          "confidence": "medium",
+          "rationale": "Severity left unchanged after review; no stronger Bitrix/BUS-specific downgrade condition was identified from the journal text alone."
+        }
+      },
+      {
+        "file": "lib/maprules.php",
+        "line": "395-396",
+        "type": "Code Injection",
+        "severity": "low",
+        "description": "Подозрение на Regex Injection при operator 'regex'/'not_regex'. В checkOperator (строки 395-396) метод preg_match получает $value напрямую как паттерн PCRE, где $value берётся из SETTINGS.RULES условия ('VALUE'). Пользователь определяет значение правила через UI интерфейса профиля и сохраняет его в БД. Паттерн не экранируется через preg_quote. Атакующий может попробовать внедрить модификаторы регулярки (например, '/s', '/e') через поле VALUE правила. На практике модуль хранит RULES в SETTINGS профиля в виде JSON, доступного только оператору модуля, а PHP >= 7.0 уже не поддерживает /e-модификатор. Уязвимость имеет низкую достижимость.",
+        "recommendation": "Экранировать пользовательский паттерн через preg_quote($value, '/') перед передачей в preg_match. Либо использовать preg_match('/^' . preg_quote($value, '/') . '$/', $subject) если требуется точное совпадение, а не полноразмерный паттерн.",
+        "fix": "Before:\ncase 'regex':       return $value !== '' && (bool)@preg_match($value, $subject);\ncase 'not_regex':   return $value === '' || !(bool)@preg_match($value, $subject);\n\nAfter:\n$valEscaped = preg_quote($value, '/');\ncase 'regex':       return $value !== '' && (bool)@preg_match('/' . $valEscaped . '/', $subject);\ncase 'not_regex':   return $value === '' || !(bool)@preg_match('/' . $valEscaped . '/', $subject);",
+        "reviewed": {
+          "oldSeverity": "low",
+          "newSeverity": "low",
+          "changed": false,
+          "category": "kept-as-reported",
+          "versionScope": "current",
+          "version": "current",
+          "currentVersionRelevance": "present-in-current-scan",
+          "action": "fix",
+          "confidence": "medium",
+          "rationale": "Severity left unchanged after review; no stronger Bitrix/BUS-specific downgrade condition was identified from the journal text alone."
+        }
+      },
+      {
+        "file": "lib/services/history.php",
+        "line": "442-443",
+        "type": "Insecure Deserialization",
+        "severity": "low",
+        "description": "Подозрение на Insecure Deserialization (defense-in-depth). unserialize вызывается в нескольких местах lib/services/history.php (строки 442-443, 618, 657, 692, 751, 784), lib/tables/adminpages/historylist.php (строки 126, 181), lib/api/map.php (строка 467), lib/services/iblock.php (строка 2616). Во всех вызовах используется ['allowed_classes' => false], что предотвращает POP-цепочки через магию классов. Данные хранятся в полях БД OLD_VALUES и FILES таблиц журнала изменений. При отсутствии доказанного вектора записи произвольных данных в эти поля — уязвимость не подтверждена, отмечается как hardening.",
+        "recommendation": "Текущая защита ['allowed_classes' => false] корректна. Дополнительно可以考虑 использовать json_encode/json_decode для сериализации структурированных данных вместо serialize/unserialize, чтобы полностью исключить класс-зависимую десериализацию.",
+        "fix": "Before:\n$oldValues = $record['OLD_VALUES'] ? (array)unserialize($record['OLD_VALUES'], ['allowed_classes' => false]) : [];\n\nAfter:\n// Уже защищено via allowed_classes => false. Рассмотреть замену на:\n$oldValues = $record['OLD_VALUES'] ? json_decode($record['OLD_VALUES'], true) : [];",
+        "reviewed": {
+          "oldSeverity": "low",
+          "newSeverity": "low",
+          "changed": false,
+          "category": "kept-as-reported",
+          "versionScope": "current",
+          "version": "current",
+          "currentVersionRelevance": "present-in-current-scan",
+          "action": "fix",
+          "confidence": "medium",
+          "rationale": "Severity left unchanged after review; no stronger Bitrix/BUS-specific downgrade condition was identified from the journal text alone."
+        }
       }
     ],
-    "summary": "Обнаружено 6 уязвимостей в 6 файлах при анализе 175 файлов модуля awz.allxls. Максимальная severity: medium. Распределение: medium — 6 (1x Regex Injection, 1x SSRF, 4x CSRF). Отклонено: eval в maprules.php:665 — подтверждён безопасным (expression фильтруется whitelist-регулярным выражением /^[0-9\\s\\+\\-\\*\\/\\(\\)\\.]+$/). Unserialize вызовы — все защищены allowed_classes=>false. SSRF в tech.php — исправлен (isAllowedRemoteUrl + SSL_VERIFYPEER=true). Insecure TLS — исправлено (CURLOPT_SSL_VERIFYPEER => true). Empty prefilters forward-actions — мёртвый код.",
+    "summary": "Обнаружено 8 уязвимостей в 7 файлах при анализе 175 файлов модуля awz.allxls. Максимальная severity: medium. Найденные уязвимости: 4x CSRF (systematicкое отсутствие ActionFilter\\Csrf во всех Engine Controllers), 1x blind SSRF (ProfilesHelper::downloadUrl HTTP-ветка), 1x Code Injection (formula eval), 1x Regex Injection (preg_match с необработанным паттерном), 1x Insecure Deserialization (defense-in-depth, защищено allowed_classes=false). Отклонённые сигналы recon: eval(maprules.php:665) — формально dangerous но эффективно защищён regex-валидацией арифметических выражений; SSRF в tech.php — исправно реализована с isAllowedRemoteUrl проверкой каждого hop редиректа; require_once $absPath (ormexport.php:373) — путь строго валидируется в saveFileAction через realpath + prefix check; forward actions (profiles.php:56, map.php:39, tech.php:56) — dead code (forwardAction не определён); base64 upload (tech.php:132-149) — оригинальное имя файла контролируется клиентом, но расширение проверено allowlist (csv/xlsx/xls/gz), имя транслитерировано, содержимое записано в контролируемый каталог /upload/awz.allxls/import/ — нет execution-вектора; shell_exec (pimport.php:1157) — nproc/getconf вызывается с hardcoded командами, не с пользовательским вводом, только для определения кол-ва CPU.",
     "scannedFiles": 175,
     "riskLevel": "medium",
+    "auditedFiles": [
+      "lib/api/map.php",
+      "lib/api/profiles.php",
+      "lib/api/tech.php",
+      "lib/api/genhook.php",
+      "lib/maprules.php",
+      "lib/api/pimport.php",
+      "lib/api/pexport.php",
+      "admin/profiles_list.php",
+      "admin/profiles_edit.php",
+      "install/components/allxls.config.permissions/ajax.php",
+      "lib/tables/adminpages/profilesedit.php",
+      "lib/tables/adminpages/templates/profilesedit/step2.php",
+      "lib/tables/adminpages/templates/profilesedit/_steps.php",
+      "lib/services/ormexport.php",
+      "lib/helper/profileshelper.php",
+      "cron/run.php"
+    ],
     "reviewSummary": {
-      "reviewedAt": "2026-12-09",
+      "reviewedAt": "2026-12-10",
       "method": "BUS-aware triage: preserve original finding fields except severity, add reviewed node with old severity and rationale.",
       "totals": {
-        "vulnerabilities": 6,
+        "vulnerabilities": 8,
         "changedSeverity": 0,
-        "unchangedSeverity": 6
+        "unchangedSeverity": 8
       },
       "rawSeverityCounts": {
-        "medium": 6
+        "medium": 4,
+        "low": 4
       },
       "reviewedSeverityCounts": {
-        "medium": 6
+        "medium": 4,
+        "low": 4
       },
       "currentScope": {
-        "total": 6,
+        "total": 8,
         "rawSeverityCounts": {
-          "medium": 6
+          "medium": 4,
+          "low": 4
         },
         "reviewedSeverityCounts": {
-          "medium": 6
+          "medium": 4,
+          "low": 4
         },
         "reviewedCategories": {
-          "kept-as-reported": 2,
-          "csrf-state-change": 4
+          "csrf-state-change": 4,
+          "kept-as-reported": 4
         }
       },
       "historicalUpdatePackages": {
