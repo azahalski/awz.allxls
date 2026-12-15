@@ -149,6 +149,106 @@
   "url": "https://zahalski.dev/upload/awz.load.ai/4f871t0njs.png",
   "w": 1024
  },
+ "ax-ui-1": {
+  "bytes": 216327,
+  "file": "/tmp/ax_ui_shots/ax-ui-01.png",
+  "h": 720,
+  "mime": "image/png",
+  "sha256": "9734e0945a9c2f4dbfd37220089151f2ff1b8f8472e1b9d9095f5a067803d9c6",
+  "source_bytes": 216327,
+  "url": "https://zahalski.dev/upload/awz.load.ai/komj5g20y0.png",
+  "w": 1280
+ },
+ "ax-ui-10": {
+  "bytes": 154164,
+  "file": "/tmp/ax_ui_shots/ax-ui-10.png",
+  "h": 720,
+  "mime": "image/png",
+  "sha256": "f34fb8d5ccfbdea1c1384991d8bdb135e492bf80fd0b86f2f45adaf983506e05",
+  "source_bytes": 154164,
+  "url": "https://zahalski.dev/upload/awz.load.ai/vb6ecddtho.png",
+  "w": 1280
+ },
+ "ax-ui-2": {
+  "bytes": 145949,
+  "file": "/tmp/ax_ui_shots/ax-ui-02.png",
+  "h": 720,
+  "mime": "image/png",
+  "sha256": "cc2b63c0b3338fb328bd7c537f8591fba1b52c53a3f58e54bd2460e517dba664",
+  "source_bytes": 145949,
+  "url": "https://zahalski.dev/upload/awz.load.ai/ietg2ta6vm.png",
+  "w": 1280
+ },
+ "ax-ui-3": {
+  "bytes": 130357,
+  "file": "/tmp/ax_ui_shots/ax-ui-03.png",
+  "h": 720,
+  "mime": "image/png",
+  "sha256": "075b93c7b75d535ec04b0e4d147e753427689d66959535970906b1f42f916ac6",
+  "source_bytes": 130357,
+  "url": "https://zahalski.dev/upload/awz.load.ai/ezrtf2vwbl.png",
+  "w": 1280
+ },
+ "ax-ui-4": {
+  "bytes": 188869,
+  "file": "/tmp/ax_ui_shots/ax-ui-04.png",
+  "h": 720,
+  "mime": "image/png",
+  "sha256": "4b16124fcd604fe6a97aaf63d38c86d4ac03ee42a4eb3926aeccfbab86f5c38e",
+  "source_bytes": 188869,
+  "url": "https://zahalski.dev/upload/awz.load.ai/jxj4oj9znn.png",
+  "w": 1280
+ },
+ "ax-ui-5": {
+  "bytes": 140648,
+  "file": "/tmp/ax_ui_shots/ax-ui-05.png",
+  "h": 720,
+  "mime": "image/png",
+  "sha256": "e0a8cfe1948c9509da2f5d38866069c65815a2f16c03b75b7fb4384d8f615e19",
+  "source_bytes": 140648,
+  "url": "https://zahalski.dev/upload/awz.load.ai/droknha5yu.png",
+  "w": 1280
+ },
+ "ax-ui-6": {
+  "bytes": 187484,
+  "file": "/tmp/ax_ui_shots/ax-ui-06.png",
+  "h": 720,
+  "mime": "image/png",
+  "sha256": "3c1b5889b31143da08b5e31dbed16275ad0223cf37c79d0a117cb0212b50eb95",
+  "source_bytes": 187484,
+  "url": "https://zahalski.dev/upload/awz.load.ai/9bw0pfk60h.png",
+  "w": 1280
+ },
+ "ax-ui-7": {
+  "bytes": 158615,
+  "file": "/tmp/ax_ui_shots/ax-ui-07.png",
+  "h": 720,
+  "mime": "image/png",
+  "sha256": "c72f4f217b96a48d4d6a39c35a63204b64d878e5164f3faf15a5c39200535a90",
+  "source_bytes": 158615,
+  "url": "https://zahalski.dev/upload/awz.load.ai/0vcmv4iapr.png",
+  "w": 1280
+ },
+ "ax-ui-8": {
+  "bytes": 235369,
+  "file": "/tmp/ax_ui_shots/ax-ui-08.png",
+  "h": 720,
+  "mime": "image/png",
+  "sha256": "1d37efb1181f7eca88bce7c4d3bb38fef05c2c09bc5e0f75c19b2d1b17f2afbd",
+  "source_bytes": 235369,
+  "url": "https://zahalski.dev/upload/awz.load.ai/jtkzvusk66.png",
+  "w": 1280
+ },
+ "ax-ui-9": {
+  "bytes": 321069,
+  "file": "/tmp/ax_ui_shots/ax-ui-09.png",
+  "h": 720,
+  "mime": "image/png",
+  "sha256": "a82c93c2b2651349e6f10cff0ed4aa48afadc4e67e585cc48ef0deb254ba49e1",
+  "source_bytes": 321069,
+  "url": "https://zahalski.dev/upload/awz.load.ai/ymvjkxomfa.png",
+  "w": 1280
+ },
  "grid-fmt-xml": {
   "bytes": 3603,
   "file": "dci-fmt-xml.png",
@@ -408,6 +508,56 @@
   "url": "https://zahalski.dev/upload/awz.load.ai/8ub2fl8icj.png",
   "w": 1024
  },
+ "shot-15": {
+  "bytes": 216327,
+  "file": "ax-ui-01.png",
+  "h": 720,
+  "partner_url": "https://partners.1c-bitrix.ru/upload/update/00c/n37elp1fs3ja37nikgt0fbzu0bpv3gts/ax_ui_01.png",
+  "sha256": "9734e0945a9c2f4dbfd37220089151f2ff1b8f8472e1b9d9095f5a067803d9c6",
+  "source_bytes": 216327,
+  "url": "https://zahalski.dev/upload/awz.load.ai/komj5g20y0.png",
+  "w": 1280
+ },
+ "shot-16": {
+  "bytes": 145949,
+  "file": "ax-ui-02.png",
+  "h": 720,
+  "partner_url": "https://partners.1c-bitrix.ru/upload/update/9bf/vc70w1uq1pj3ocbazosueznlxq5k80ez/ax_ui_02.png",
+  "sha256": "cc2b63c0b3338fb328bd7c537f8591fba1b52c53a3f58e54bd2460e517dba664",
+  "source_bytes": 145949,
+  "url": "https://zahalski.dev/upload/awz.load.ai/ietg2ta6vm.png",
+  "w": 1280
+ },
+ "shot-17": {
+  "bytes": 130357,
+  "file": "ax-ui-03.png",
+  "h": 720,
+  "partner_url": "https://partners.1c-bitrix.ru/upload/update/971/ouf6geg68tjrvrfqjulw3u2i6totvak3/ax_ui_03.png",
+  "sha256": "075b93c7b75d535ec04b0e4d147e753427689d66959535970906b1f42f916ac6",
+  "source_bytes": 130357,
+  "url": "https://zahalski.dev/upload/awz.load.ai/ezrtf2vwbl.png",
+  "w": 1280
+ },
+ "shot-18": {
+  "bytes": 188869,
+  "file": "ax-ui-04.png",
+  "h": 720,
+  "partner_url": "https://partners.1c-bitrix.ru/upload/update/e7f/xv28gwtiuwufvkqn5uwl17pwsj92gfp1/ax_ui_04.png",
+  "sha256": "4b16124fcd604fe6a97aaf63d38c86d4ac03ee42a4eb3926aeccfbab86f5c38e",
+  "source_bytes": 188869,
+  "url": "https://zahalski.dev/upload/awz.load.ai/jxj4oj9znn.png",
+  "w": 1280
+ },
+ "shot-19": {
+  "bytes": 140648,
+  "file": "ax-ui-05.png",
+  "h": 720,
+  "partner_url": "https://partners.1c-bitrix.ru/upload/update/6bd/gly7uzf1vy3ra5hli89mz7qu3ybo6oqq/ax_ui_05.png",
+  "sha256": "e0a8cfe1948c9509da2f5d38866069c65815a2f16c03b75b7fb4384d8f615e19",
+  "source_bytes": 140648,
+  "url": "https://zahalski.dev/upload/awz.load.ai/droknha5yu.png",
+  "w": 1280
+ },
  "shot-2": {
   "bytes": 119595,
   "file": "allxls-slide-2.png",
@@ -417,6 +567,56 @@
   "source_bytes": 119595,
   "url": "https://zahalski.dev/upload/awz.load.ai/a55h6wg2w0.png",
   "w": 1024
+ },
+ "shot-20": {
+  "bytes": 187484,
+  "file": "ax-ui-06.png",
+  "h": 720,
+  "partner_url": "https://partners.1c-bitrix.ru/upload/update/ae4/oco5vt8lrg3to4k246khjh75k3itmhr0/ax_ui_06.png",
+  "sha256": "3c1b5889b31143da08b5e31dbed16275ad0223cf37c79d0a117cb0212b50eb95",
+  "source_bytes": 187484,
+  "url": "https://zahalski.dev/upload/awz.load.ai/9bw0pfk60h.png",
+  "w": 1280
+ },
+ "shot-21": {
+  "bytes": 158615,
+  "file": "ax-ui-07.png",
+  "h": 720,
+  "partner_url": "https://partners.1c-bitrix.ru/upload/update/16f/hco2l5qu743czkdfs8hy7cmnp6p1yyfq/ax_ui_07.png",
+  "sha256": "c72f4f217b96a48d4d6a39c35a63204b64d878e5164f3faf15a5c39200535a90",
+  "source_bytes": 158615,
+  "url": "https://zahalski.dev/upload/awz.load.ai/0vcmv4iapr.png",
+  "w": 1280
+ },
+ "shot-22": {
+  "bytes": 235369,
+  "file": "ax-ui-08.png",
+  "h": 720,
+  "partner_url": "https://partners.1c-bitrix.ru/upload/update/bc8/v9c2zx5797gimo00mueed3rl3xtvu6rx/ax_ui_08.png",
+  "sha256": "1d37efb1181f7eca88bce7c4d3bb38fef05c2c09bc5e0f75c19b2d1b17f2afbd",
+  "source_bytes": 235369,
+  "url": "https://zahalski.dev/upload/awz.load.ai/jtkzvusk66.png",
+  "w": 1280
+ },
+ "shot-23": {
+  "bytes": 321069,
+  "file": "ax-ui-09.png",
+  "h": 720,
+  "partner_url": "https://partners.1c-bitrix.ru/upload/update/2e8/fwzo5ziq957lxxftp0pynfqltwg8x3vp/ax_ui_09.png",
+  "sha256": "a82c93c2b2651349e6f10cff0ed4aa48afadc4e67e585cc48ef0deb254ba49e1",
+  "source_bytes": 321069,
+  "url": "https://zahalski.dev/upload/awz.load.ai/ymvjkxomfa.png",
+  "w": 1280
+ },
+ "shot-24": {
+  "bytes": 154164,
+  "file": "ax-ui-10.png",
+  "h": 720,
+  "partner_url": "https://partners.1c-bitrix.ru/upload/update/78b/tn0izkq5py3aladr766c1cma7r5yun4y/ax_ui_10.png",
+  "sha256": "f34fb8d5ccfbdea1c1384991d8bdb135e492bf80fd0b86f2f45adaf983506e05",
+  "source_bytes": 154164,
+  "url": "https://zahalski.dev/upload/awz.load.ai/vb6ecddtho.png",
+  "w": 1280
  },
  "shot-3": {
   "bytes": 118860,
