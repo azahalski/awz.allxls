@@ -2,40 +2,222 @@
 [IMG WIDTH=225 HEIGHT=9]https://zahalski.dev/upload/awz.load.ai/lv1iyow5dj.png[/IMG][/center]
 
 [center]
-[TABLE][TR][TH][IMG WIDTH=10 HEIGHT=10]https://zahalski.dev/upload/awz.load.ai/4zhdkguvu3.png[/IMG][IMG WIDTH=150 HEIGHT=10]https://zahalski.dev/upload/awz.load.ai/5bgfxic7b1.png[/IMG][/TH][TH][b]Профиль импорта или экспорта собирается один раз: прайс поставщика загружается в каталог, а данные сайта выгружаются в файл - по расписанию, без ручной работы.[/b][/TH][TH][IMG WIDTH=10 HEIGHT=10]https://zahalski.dev/upload/awz.load.ai/4zhdkguvu3.png[/IMG][IMG WIDTH=150 HEIGHT=10]https://zahalski.dev/upload/awz.load.ai/5bgfxic7b1.png[/IMG][/TH][/TR][TR][TH][IMG WIDTH=10 HEIGHT=10]https://zahalski.dev/upload/awz.load.ai/4zhdkguvu3.png[/IMG][/TH][/TR][TR][TH][IMG WIDTH=10 HEIGHT=10]https://zahalski.dev/upload/awz.load.ai/4zhdkguvu3.png[/IMG][IMG WIDTH=150 HEIGHT=10]https://zahalski.dev/upload/awz.load.ai/5bgfxic7b1.png[/IMG][/TH][TH][color=#8b93b3]Обмен работает в обе стороны: модуль читает файлы и отдаёт данные сайта в XLSX, CSV, XML и JSON.[/color][/TH][TH][IMG WIDTH=10 HEIGHT=10]https://zahalski.dev/upload/awz.load.ai/4zhdkguvu3.png[/IMG][IMG WIDTH=150 HEIGHT=10]https://zahalski.dev/upload/awz.load.ai/5bgfxic7b1.png[/IMG][/TH][/TR][/TABLE]
+[TABLE][TR][TH][IMG WIDTH=10 HEIGHT=10]https://zahalski.dev/upload/awz.load.ai/4zhdkguvu3.png[/IMG][IMG WIDTH=150 HEIGHT=10]https://zahalski.dev/upload/awz.load.ai/5bgfxic7b1.png[/IMG][/TH][TH][b]Профиль импорта или экспорта собирается один раз: прайс поставщика загружается в каталог, а данные сайта выгружаются в файл - по расписанию, без ручной работы.[/b][/TH][TH][IMG WIDTH=10 HEIGHT=10]https://zahalski.dev/upload/awz.load.ai/4zhdkguvu3.png[/IMG][IMG WIDTH=150 HEIGHT=10]https://zahalski.dev/upload/awz.load.ai/5bgfxic7b1.png[/IMG][/TH][/TR][TR][TH][IMG WIDTH=10 HEIGHT=10]https://zahalski.dev/upload/awz.load.ai/4zhdkguvu3.png[/IMG][/TH][/TR][TR][TH][IMG WIDTH=10 HEIGHT=10]https://zahalski.dev/upload/awz.load.ai/4zhdkguvu3.png[/IMG][IMG WIDTH=150 HEIGHT=10]https://zahalski.dev/upload/awz.load.ai/5bgfxic7b1.png[/IMG][/TH][TH][color=#8b93b3]Модуль работает в обе стороны: читает CSV, XLS, XLSX, JSON, XML и YML и отдаёт данные сайта в CSV, XLSX, JSON и XML.[/color][/TH][TH][IMG WIDTH=10 HEIGHT=10]https://zahalski.dev/upload/awz.load.ai/4zhdkguvu3.png[/IMG][IMG WIDTH=150 HEIGHT=10]https://zahalski.dev/upload/awz.load.ai/5bgfxic7b1.png[/IMG][/TH][/TR][/TABLE]
 [/center]
 
 [center]
-[TABLE][TR][TH][center][IMG WIDTH=72 HEIGHT=72]https://zahalski.dev/upload/awz.load.ai/fkhr6dq4yh.png[/IMG][/center]
+[TABLE][TR][TH][center][IMG WIDTH=72 HEIGHT=72]https://zahalski.dev/upload/awz.load.ai/rn86p1wtnf.png[/IMG][/center]
 
-[center][b]Импорт и экспорт[/b][/center][color=#8b93b3]два направления в одном интерфейсе: загрузка выгрузок в инфоблок или ORM-сущность и выгрузка данных сайта в файл.[/color][/TH][TH][center][IMG WIDTH=10 HEIGHT=20]https://zahalski.dev/upload/awz.load.ai/4zhdkguvu3.png[/IMG][/center][/TH][TH][center][IMG WIDTH=72 HEIGHT=72]https://zahalski.dev/upload/awz.load.ai/yxjc6rau1o.png[/IMG][/center]
+[center][b]Быстрое побайтовое чтение[/b][/center][color=#8b93b3]большие файлы читаются по частям: память не растёт с размером прайса.[/color][/TH][TH][center][IMG WIDTH=10 HEIGHT=20]https://zahalski.dev/upload/awz.load.ai/4zhdkguvu3.png[/IMG][/center][/TH][TH][center][IMG WIDTH=72 HEIGHT=72]https://zahalski.dev/upload/awz.load.ai/9xwze420li.png[/IMG][/center]
 
-[center][b]Форматы и кодировки[/b][/center][color=#8b93b3]XLSX, XLS, CSV, XML, YML и JSON: разделитель и кодировка CSV, из одного прайса - разделы, товары и предложения.[/color][/TH][/TR][TR][TH][center][IMG WIDTH=10 HEIGHT=20]https://zahalski.dev/upload/awz.load.ai/4zhdkguvu3.png[/IMG][/center][/TH][TH][center][IMG WIDTH=10 HEIGHT=20]https://zahalski.dev/upload/awz.load.ai/4zhdkguvu3.png[/IMG][/center][/TH][TH][center][IMG WIDTH=10 HEIGHT=20]https://zahalski.dev/upload/awz.load.ai/4zhdkguvu3.png[/IMG][/center][/TH][/TR][TR][TH][center][IMG WIDTH=72 HEIGHT=72]https://zahalski.dev/upload/awz.load.ai/pbihf7axfa.png[/IMG][/center]
+[center][b]Инфоблоки, HL и ORM[/b][/center][color=#8b93b3]приёмник импорта и источник экспорта: инфоблок, highload-блок или ORM-сущность.[/color][/TH][TH][center][IMG WIDTH=10 HEIGHT=20]https://zahalski.dev/upload/awz.load.ai/4zhdkguvu3.png[/IMG][/center][/TH][TH][center][IMG WIDTH=72 HEIGHT=72]https://zahalski.dev/upload/awz.load.ai/pbihf7axfa.png[/IMG][/center]
 
-[center][b]По расписанию[/b][/center][color=#8b93b3]crontab из пяти полей или агенты из коробки; блокировки не дают двум процессам писать в один инфоблок одновременно.[/color][/TH][TH][center][IMG WIDTH=10 HEIGHT=20]https://zahalski.dev/upload/awz.load.ai/4zhdkguvu3.png[/IMG][/center][/TH][TH][center][IMG WIDTH=72 HEIGHT=72]https://zahalski.dev/upload/awz.load.ai/rdij24icnp.png[/IMG][/center]
+[center][b]Откат изменений[/b][/center][color=#8b93b3]импорт можно откатить: журнал хранит предыдущее состояние элементов.[/color][/TH][/TR][TR][TH][center][IMG WIDTH=10 HEIGHT=20]https://zahalski.dev/upload/awz.load.ai/4zhdkguvu3.png[/IMG][/center][/TH][TH][center][IMG WIDTH=10 HEIGHT=20]https://zahalski.dev/upload/awz.load.ai/4zhdkguvu3.png[/IMG][/center][/TH][TH][center][IMG WIDTH=10 HEIGHT=20]https://zahalski.dev/upload/awz.load.ai/4zhdkguvu3.png[/IMG][/center][/TH][/TR][TR][TH][center][IMG WIDTH=72 HEIGHT=72]https://zahalski.dev/upload/awz.load.ai/oftuwosfk4.png[/IMG][/center]
 
-[center][b]Сборка ИИ-агентом[/b][/center][color=#8b93b3]хук и ключ доступа в настройках - профиль собирается по текстовому описанию без кликов в интерфейсе.[/color][/TH][/TR][/TABLE]
+[center][b]Запуск по расписанию[/b][/center][color=#8b93b3]crontab из пяти полей или агенты Bitrix из коробки.[/color][/TH][TH][center][IMG WIDTH=10 HEIGHT=20]https://zahalski.dev/upload/awz.load.ai/4zhdkguvu3.png[/IMG][/center][/TH][TH][center][IMG WIDTH=72 HEIGHT=72]https://zahalski.dev/upload/awz.load.ai/ierih45i2x.png[/IMG][/center]
+
+[center][b]Правила обработки строк[/b][/center][color=#8b93b3]условия по колонкам со свободной вложенностью И/ИЛИ и действия над значениями.[/color][/TH][TH][center][IMG WIDTH=10 HEIGHT=20]https://zahalski.dev/upload/awz.load.ai/4zhdkguvu3.png[/IMG][/center][/TH][TH][center][IMG WIDTH=72 HEIGHT=72]https://zahalski.dev/upload/awz.load.ai/x5n7ew2ok4.png[/IMG][/center]
+
+[center][b]Расширение без правки кода[/b][/center][color=#8b93b3]свои правила, поля и макросы подключаются событиями, без правок модуля.[/color][/TH][/TR][TR][TH][center][IMG WIDTH=10 HEIGHT=20]https://zahalski.dev/upload/awz.load.ai/4zhdkguvu3.png[/IMG][/center][/TH][TH][center][IMG WIDTH=10 HEIGHT=20]https://zahalski.dev/upload/awz.load.ai/4zhdkguvu3.png[/IMG][/center][/TH][TH][center][IMG WIDTH=10 HEIGHT=20]https://zahalski.dev/upload/awz.load.ai/4zhdkguvu3.png[/IMG][/center][/TH][/TR][TR][TH][center][IMG WIDTH=72 HEIGHT=72]https://zahalski.dev/upload/awz.load.ai/rdij24icnp.png[/IMG][/center]
+
+[center][b]MCP для ИИ-агента[/b][/center][color=#8b93b3]управление ИИ-агентом через хук с ключом; перенос профилей из сторонних модулей.[/color][/TH][TH][center][IMG WIDTH=10 HEIGHT=20]https://zahalski.dev/upload/awz.load.ai/4zhdkguvu3.png[/IMG][/center][/TH][TH][center][IMG WIDTH=72 HEIGHT=72]https://zahalski.dev/upload/awz.load.ai/fkhr6dq4yh.png[/IMG][/center]
+
+[center][b]Ротация экспорта[/b][/center][color=#8b93b3]резервные копии выгрузок по часам, дням, неделям и месяцам - бекап каталога в CSV.[/color][/TH][TH][center][IMG WIDTH=10 HEIGHT=20]https://zahalski.dev/upload/awz.load.ai/4zhdkguvu3.png[/IMG][/center][/TH][TH][center][IMG WIDTH=72 HEIGHT=72]https://zahalski.dev/upload/awz.load.ai/8embxprsdb.png[/IMG][/center]
+
+[center][b]Журнал запусков[/b][/center][color=#8b93b3]статистика прогонов: изменения, время, память, нагрузка.[/color][/TH][/TR][/TABLE]
 [/center]
 
-[center][size=18pt][b]Как работает[/b][/size]
+[center][size=18pt][b]Для кого[/b][/size]
 [IMG WIDTH=225 HEIGHT=9]https://zahalski.dev/upload/awz.load.ai/lv1iyow5dj.png[/IMG][/center]
 
 [center]
 [TABLE]
-[TR][TD][IMG WIDTH=10 HEIGHT=10]https://zahalski.dev/upload/awz.load.ai/4zhdkguvu3.png[/IMG][IMG WIDTH=44 HEIGHT=44]https://zahalski.dev/upload/awz.load.ai/jhuuvdo7z4.png[/IMG][/TD][TD][IMG WIDTH=10 HEIGHT=10]https://zahalski.dev/upload/awz.load.ai/4zhdkguvu3.png[/IMG]Источник - путь на сайте или внешняя ссылка: модуль скачивает файл в кеш сам и обновляет его по сроку жизни.[/TD][/TR]
-[TR][TD][IMG WIDTH=10 HEIGHT=10]https://zahalski.dev/upload/awz.load.ai/4zhdkguvu3.png[/IMG][IMG WIDTH=44 HEIGHT=44]https://zahalski.dev/upload/awz.load.ai/annzau80ud.png[/IMG][/TD][TD][IMG WIDTH=10 HEIGHT=10]https://zahalski.dev/upload/awz.load.ai/4zhdkguvu3.png[/IMG]На шаге Листы колонки сопоставляются с полями и свойствами; недостающие свойства создаются там же.[/TD][/TR]
-[TR][TD][IMG WIDTH=10 HEIGHT=10]https://zahalski.dev/upload/awz.load.ai/4zhdkguvu3.png[/IMG][IMG WIDTH=44 HEIGHT=44]https://zahalski.dev/upload/awz.load.ai/ierih45i2x.png[/IMG][/TD][TD][IMG WIDTH=10 HEIGHT=10]https://zahalski.dev/upload/awz.load.ai/4zhdkguvu3.png[/IMG]Правила колонок: обрезка, регистр, множественные значения, макросы #ENTITY_КОД# - свои макросы добавляются событиями.[/TD][/TR]
-[TR][TD][IMG WIDTH=10 HEIGHT=10]https://zahalski.dev/upload/awz.load.ai/4zhdkguvu3.png[/IMG][IMG WIDTH=44 HEIGHT=44]https://zahalski.dev/upload/awz.load.ai/8embxprsdb.png[/IMG][/TD][TD][IMG WIDTH=10 HEIGHT=10]https://zahalski.dev/upload/awz.load.ai/4zhdkguvu3.png[/IMG]Пошаговый режим и автопродолжение: большие выгрузки обрабатываются порциями, после серии падений прогон останавливается.[/TD][/TR]
+[TR][TD][IMG WIDTH=10 HEIGHT=10]https://zahalski.dev/upload/awz.load.ai/4zhdkguvu3.png[/IMG][IMG WIDTH=44 HEIGHT=44]https://zahalski.dev/upload/awz.load.ai/hxhhzw22jb.png[/IMG][/TD][TD][IMG WIDTH=10 HEIGHT=10]https://zahalski.dev/upload/awz.load.ai/4zhdkguvu3.png[/IMG]Интернет-магазины: прайсы поставщиков загружаются в каталог по расписанию, обновления подхватываются автоматически.[/TD][/TR]
+[TR][TD][IMG WIDTH=10 HEIGHT=10]https://zahalski.dev/upload/awz.load.ai/4zhdkguvu3.png[/IMG][IMG WIDTH=44 HEIGHT=44]https://zahalski.dev/upload/awz.load.ai/yxjc6rau1o.png[/IMG][/TD][TD][IMG WIDTH=10 HEIGHT=10]https://zahalski.dev/upload/awz.load.ai/4zhdkguvu3.png[/IMG]Агрегаторы и фиды: выгрузка товаров в CSV, XLSX и XML для маркетплейсов и прайс-агрегаторов.[/TD][/TR]
+[TR][TD][IMG WIDTH=10 HEIGHT=10]https://zahalski.dev/upload/awz.load.ai/4zhdkguvu3.png[/IMG][IMG WIDTH=44 HEIGHT=44]https://zahalski.dev/upload/awz.load.ai/i7xhu0n17q.png[/IMG][/TD][TD][IMG WIDTH=10 HEIGHT=10]https://zahalski.dev/upload/awz.load.ai/4zhdkguvu3.png[/IMG]Разработчики и интеграторы: приёмники HL и ORM, события расширения, REST-контроллеры и CLI-запуск.[/TD][/TR]
+[TR][TD][IMG WIDTH=10 HEIGHT=10]https://zahalski.dev/upload/awz.load.ai/4zhdkguvu3.png[/IMG][IMG WIDTH=44 HEIGHT=44]https://zahalski.dev/upload/awz.load.ai/rdij24icnp.png[/IMG][/TD][TD][IMG WIDTH=10 HEIGHT=10]https://zahalski.dev/upload/awz.load.ai/4zhdkguvu3.png[/IMG]ИИ-агенты: профиль собирается по текстовому описанию через хук с ключом доступа.[/TD][/TR]
 [/TABLE]
 [/center]
 
-[center][size=18pt][b]Что это даёт[/b][/size]
+[center][size=18pt][b]Настройки импорта[/b][/size]
 [IMG WIDTH=225 HEIGHT=9]https://zahalski.dev/upload/awz.load.ai/lv1iyow5dj.png[/IMG][/center]
 
 [center]
 [TABLE]
-[TR][TD][IMG WIDTH=10 HEIGHT=10]https://zahalski.dev/upload/awz.load.ai/4zhdkguvu3.png[/IMG][IMG WIDTH=44 HEIGHT=44]https://zahalski.dev/upload/awz.load.ai/hxhhzw22jb.png[/IMG][/TD][TD][IMG WIDTH=10 HEIGHT=10]https://zahalski.dev/upload/awz.load.ai/4zhdkguvu3.png[/IMG]Актуальные данные без ручной работы: выгрузка поставщика обновилась - каталог и цены обновились следом.[/TD][/TR]
-[TR][TD][IMG WIDTH=10 HEIGHT=10]https://zahalski.dev/upload/awz.load.ai/4zhdkguvu3.png[/IMG][IMG WIDTH=44 HEIGHT=44]https://zahalski.dev/upload/awz.load.ai/9mdljctue6.png[/IMG][/TD][TD][IMG WIDTH=10 HEIGHT=10]https://zahalski.dev/upload/awz.load.ai/4zhdkguvu3.png[/IMG]Контроль прогонов: гаджет рабочего стола, история запусков и хитов, пауза и завершение из интерфейса.[/TD][/TR]
-[TR][TD][IMG WIDTH=10 HEIGHT=10]https://zahalski.dev/upload/awz.load.ai/4zhdkguvu3.png[/IMG][IMG WIDTH=44 HEIGHT=44]https://zahalski.dev/upload/awz.load.ai/4pnzhtmv18.png[/IMG][/TD][TD][IMG WIDTH=10 HEIGHT=10]https://zahalski.dev/upload/awz.load.ai/4zhdkguvu3.png[/IMG]Без программиста: профиль собирается в мастере за четыре шага, расписание задаётся в админке.[/TD][/TR]
+[TR][TD][IMG WIDTH=10 HEIGHT=10]https://zahalski.dev/upload/awz.load.ai/4zhdkguvu3.png[/IMG][IMG WIDTH=44 HEIGHT=44]https://zahalski.dev/upload/awz.load.ai/chwspvda72.png[/IMG][/TD][TD][IMG WIDTH=10 HEIGHT=10]https://zahalski.dev/upload/awz.load.ai/4zhdkguvu3.png[/IMG]Форматы: CSV с выбором разделителя и кодировки, XLS и XLSX, JSON, XML и YML с путями к повторяющимся элементам.[/TD][/TR]
+[TR][TD][IMG WIDTH=10 HEIGHT=10]https://zahalski.dev/upload/awz.load.ai/4zhdkguvu3.png[/IMG][IMG WIDTH=44 HEIGHT=44]https://zahalski.dev/upload/awz.load.ai/ayakoo8js3.png[/IMG][/TD][TD][IMG WIDTH=10 HEIGHT=10]https://zahalski.dev/upload/awz.load.ai/4zhdkguvu3.png[/IMG]Источник: файл на сервере или внешняя ссылка - модуль сам скачивает и распаковывает .gz.[/TD][/TR]
+[TR][TD][IMG WIDTH=10 HEIGHT=10]https://zahalski.dev/upload/awz.load.ai/4zhdkguvu3.png[/IMG][IMG WIDTH=44 HEIGHT=44]https://zahalski.dev/upload/awz.load.ai/9xwze420li.png[/IMG][/TD][TD][IMG WIDTH=10 HEIGHT=10]https://zahalski.dev/upload/awz.load.ai/4zhdkguvu3.png[/IMG]Приёмник: инфоблок, highload-блок или ORM-сущность; недостающие свойства создаются на шаге сопоставления.[/TD][/TR]
+[TR][TD][IMG WIDTH=10 HEIGHT=10]https://zahalski.dev/upload/awz.load.ai/4zhdkguvu3.png[/IMG][IMG WIDTH=44 HEIGHT=44]https://zahalski.dev/upload/awz.load.ai/jhuuvdo7z4.png[/IMG][/TD][TD][IMG WIDTH=10 HEIGHT=10]https://zahalski.dev/upload/awz.load.ai/4zhdkguvu3.png[/IMG]Скачивание файлов: изображения по ссылке из колонки сохраняются в каталог сайта.[/TD][/TR]
+[TR][TD][IMG WIDTH=10 HEIGHT=10]https://zahalski.dev/upload/awz.load.ai/4zhdkguvu3.png[/IMG][IMG WIDTH=44 HEIGHT=44]https://zahalski.dev/upload/awz.load.ai/6nnci063dt.png[/IMG][/TD][TD][IMG WIDTH=10 HEIGHT=10]https://zahalski.dev/upload/awz.load.ai/4zhdkguvu3.png[/IMG]Прокси и авторизация Basic: доступ к защищённым источникам.[/TD][/TR]
+[TR][TD][IMG WIDTH=10 HEIGHT=10]https://zahalski.dev/upload/awz.load.ai/4zhdkguvu3.png[/IMG][IMG WIDTH=44 HEIGHT=44]https://zahalski.dev/upload/awz.load.ai/vwkjn1gmwp.png[/IMG][/TD][TD][IMG WIDTH=10 HEIGHT=10]https://zahalski.dev/upload/awz.load.ai/4zhdkguvu3.png[/IMG]Актуализация по времени: источник обновился - на следующем прогоне файл перечитывается.[/TD][/TR]
 [/TABLE]
 [/center]
+
+[center][size=18pt][b]Настройка полей[/b][/size]
+[IMG WIDTH=225 HEIGHT=9]https://zahalski.dev/upload/awz.load.ai/lv1iyow5dj.png[/IMG][/center]
+
+[center]
+[TABLE]
+[TR][TD][IMG WIDTH=10 HEIGHT=10]https://zahalski.dev/upload/awz.load.ai/4zhdkguvu3.png[/IMG][IMG WIDTH=44 HEIGHT=44]https://zahalski.dev/upload/awz.load.ai/annzau80ud.png[/IMG][/TD][TD][IMG WIDTH=10 HEIGHT=10]https://zahalski.dev/upload/awz.load.ai/4zhdkguvu3.png[/IMG]Поиск элемента: поля с флагом «использовать для поиска», режим полного совпадения; не найден - создаётся новый.[/TD][/TR]
+[TR][TD][IMG WIDTH=10 HEIGHT=10]https://zahalski.dev/upload/awz.load.ai/4zhdkguvu3.png[/IMG][IMG WIDTH=44 HEIGHT=44]https://zahalski.dev/upload/awz.load.ai/4pnzhtmv18.png[/IMG][/TD][TD][IMG WIDTH=10 HEIGHT=10]https://zahalski.dev/upload/awz.load.ai/4zhdkguvu3.png[/IMG]Применение поля: только для новых, только для обновляемых или для всех элементов.[/TD][/TR]
+[TR][TD][IMG WIDTH=10 HEIGHT=10]https://zahalski.dev/upload/awz.load.ai/4zhdkguvu3.png[/IMG][IMG WIDTH=44 HEIGHT=44]https://zahalski.dev/upload/awz.load.ai/chwspvda72.png[/IMG][/TD][TD][IMG WIDTH=10 HEIGHT=10]https://zahalski.dev/upload/awz.load.ai/4zhdkguvu3.png[/IMG]Формат значений: обрезка пробелов, регистр (как есть, нижний, ВЕРХНИЙ, Заглавная), разделитель множественных значений.[/TD][/TR]
+[TR][TD][IMG WIDTH=10 HEIGHT=10]https://zahalski.dev/upload/awz.load.ai/4zhdkguvu3.png[/IMG][IMG WIDTH=44 HEIGHT=44]https://zahalski.dev/upload/awz.load.ai/ierih45i2x.png[/IMG][/TD][TD][IMG WIDTH=10 HEIGHT=10]https://zahalski.dev/upload/awz.load.ai/4zhdkguvu3.png[/IMG]Правила обработки: копирование и вставка между полями, «выполнять все правила», действия над значением - замена, удаление подстроки, транслитерация, округление, умножение, проценты, макросы #ENTITY_*# по полям найденного элемента.[/TD][/TR]
+[TR][TD][IMG WIDTH=10 HEIGHT=10]https://zahalski.dev/upload/awz.load.ai/4zhdkguvu3.png[/IMG][IMG WIDTH=44 HEIGHT=44]https://zahalski.dev/upload/awz.load.ai/9mdljctue6.png[/IMG][/TD][TD][IMG WIDTH=10 HEIGHT=10]https://zahalski.dev/upload/awz.load.ai/4zhdkguvu3.png[/IMG]Конструктор условий: условия по значениям колонок, вложенные группы И/ИЛИ без ограничений; строку можно пропустить, элемент - удалить.[/TD][/TR]
+[/TABLE]
+[/center]
+
+[center][size=18pt][b]Экспорт[/b][/size]
+[IMG WIDTH=225 HEIGHT=9]https://zahalski.dev/upload/awz.load.ai/lv1iyow5dj.png[/IMG][/center]
+
+[center]
+[TABLE]
+[TR][TD][IMG WIDTH=10 HEIGHT=10]https://zahalski.dev/upload/awz.load.ai/4zhdkguvu3.png[/IMG][IMG WIDTH=44 HEIGHT=44]https://zahalski.dev/upload/awz.load.ai/9xwze420li.png[/IMG][/TD][TD][IMG WIDTH=10 HEIGHT=10]https://zahalski.dev/upload/awz.load.ai/4zhdkguvu3.png[/IMG]Источник выгрузки: инфоблок, highload-блок или ORM-сущность с JSON-фильтром в формате GetList.[/TD][/TR]
+[TR][TD][IMG WIDTH=10 HEIGHT=10]https://zahalski.dev/upload/awz.load.ai/4zhdkguvu3.png[/IMG][IMG WIDTH=44 HEIGHT=44]https://zahalski.dev/upload/awz.load.ai/yxjc6rau1o.png[/IMG][/TD][TD][IMG WIDTH=10 HEIGHT=10]https://zahalski.dev/upload/awz.load.ai/4zhdkguvu3.png[/IMG]Файл выгрузки: путь в /upload/awz.allxls/, форматы CSV, XLSX, JSON и XML - для фидов и обменов.[/TD][/TR]
+[TR][TD][IMG WIDTH=10 HEIGHT=10]https://zahalski.dev/upload/awz.load.ai/4zhdkguvu3.png[/IMG][IMG WIDTH=44 HEIGHT=44]https://zahalski.dev/upload/awz.load.ai/x5n7ew2ok4.png[/IMG][/TD][TD][IMG WIDTH=10 HEIGHT=10]https://zahalski.dev/upload/awz.load.ai/4zhdkguvu3.png[/IMG]Листы и колонки: маппинг полей источника на колонки листа; листов и колонок - сколько нужно.[/TD][/TR]
+[TR][TD][IMG WIDTH=10 HEIGHT=10]https://zahalski.dev/upload/awz.load.ai/4zhdkguvu3.png[/IMG][IMG WIDTH=44 HEIGHT=44]https://zahalski.dev/upload/awz.load.ai/qc7k919g29.png[/IMG][/TD][TD][IMG WIDTH=10 HEIGHT=10]https://zahalski.dev/upload/awz.load.ai/4zhdkguvu3.png[/IMG]Шаблон XML: свои теги строк и корня, плейсхолдер #SHEET_NAME#, экранирование спецсимволов в значениях.[/TD][/TR]
+[TR][TD][IMG WIDTH=10 HEIGHT=10]https://zahalski.dev/upload/awz.load.ai/4zhdkguvu3.png[/IMG][IMG WIDTH=44 HEIGHT=44]https://zahalski.dev/upload/awz.load.ai/ierih45i2x.png[/IMG][/TD][TD][IMG WIDTH=10 HEIGHT=10]https://zahalski.dev/upload/awz.load.ai/4zhdkguvu3.png[/IMG]Правила колонок: обрезка, регистр, добавление префикса по условию.[/TD][/TR]
+[TR][TD][IMG WIDTH=10 HEIGHT=10]https://zahalski.dev/upload/awz.load.ai/4zhdkguvu3.png[/IMG][IMG WIDTH=44 HEIGHT=44]https://zahalski.dev/upload/awz.load.ai/fkhr6dq4yh.png[/IMG][/TD][TD][IMG WIDTH=10 HEIGHT=10]https://zahalski.dev/upload/awz.load.ai/4zhdkguvu3.png[/IMG]Ротация выгрузок: резервные копии файла по часам, дням, неделям и месяцам.[/TD][/TR]
+[/TABLE]
+[/center]
+
+[center][size=18pt][b]Расписание запуска (cron)[/b][/size]
+[IMG WIDTH=225 HEIGHT=9]https://zahalski.dev/upload/awz.load.ai/lv1iyow5dj.png[/IMG][/center]
+
+[center]
+[TABLE]
+[TR][TD][IMG WIDTH=10 HEIGHT=10]https://zahalski.dev/upload/awz.load.ai/4zhdkguvu3.png[/IMG][IMG WIDTH=44 HEIGHT=44]https://zahalski.dev/upload/awz.load.ai/oftuwosfk4.png[/IMG][/TD][TD][IMG WIDTH=10 HEIGHT=10]https://zahalski.dev/upload/awz.load.ai/4zhdkguvu3.png[/IMG]Три способа запуска: общая cron-задача на все профили, отдельное cron-задание на профиль или агенты Bitrix; окно времени запуска.[/TD][/TR]
+[TR][TD][IMG WIDTH=10 HEIGHT=10]https://zahalski.dev/upload/awz.load.ai/4zhdkguvu3.png[/IMG][IMG WIDTH=44 HEIGHT=44]https://zahalski.dev/upload/awz.load.ai/vwkjn1gmwp.png[/IMG][/TD][TD][IMG WIDTH=10 HEIGHT=10]https://zahalski.dev/upload/awz.load.ai/4zhdkguvu3.png[/IMG]Пауза между прогонами и шаг обработчика: большие выгрузки обрабатываются порциями без блокировки сервера.[/TD][/TR]
+[/TABLE]
+[/center]
+
+[CODE]*/5 * * * *  cd /путь/к/сайту && php bitrix/modules/awz.allxls/cron/run.php all
+php bitrix/modules/awz.allxls/cron/run.php 34        - один профиль
+php bitrix/modules/awz.allxls/cron/run.php 34,35,36  - несколько профилей, -t 600 - лимит 10 минут[/CODE]
+
+[center][size=18pt][b]Откат изменений[/b][/size]
+[IMG WIDTH=225 HEIGHT=9]https://zahalski.dev/upload/awz.load.ai/lv1iyow5dj.png[/IMG][/center]
+
+[center]
+[TABLE]
+[TR][TD][IMG WIDTH=10 HEIGHT=10]https://zahalski.dev/upload/awz.load.ai/4zhdkguvu3.png[/IMG][IMG WIDTH=44 HEIGHT=44]https://zahalski.dev/upload/awz.load.ai/pbihf7axfa.png[/IMG][/TD][TD][IMG WIDTH=10 HEIGHT=10]https://zahalski.dev/upload/awz.load.ai/4zhdkguvu3.png[/IMG]Откат - только последний запуск: журнал хранит предыдущее состояние и возвращает элементы к нему.[/TD][/TR]
+[TR][TD][IMG WIDTH=10 HEIGHT=10]https://zahalski.dev/upload/awz.load.ai/4zhdkguvu3.png[/IMG][IMG WIDTH=44 HEIGHT=44]https://zahalski.dev/upload/awz.load.ai/9mdljctue6.png[/IMG][/TD][TD][IMG WIDTH=10 HEIGHT=10]https://zahalski.dev/upload/awz.load.ai/4zhdkguvu3.png[/IMG]В журнале запусков: дата, счётчики добавлено/изменено/удалено; глубина хранения настраивается (0 - не удалять).[/TD][/TR]
+[/TABLE]
+[/center]
+
+[center][size=18pt][b]После завершения импорта[/b][/size]
+[IMG WIDTH=225 HEIGHT=9]https://zahalski.dev/upload/awz.load.ai/lv1iyow5dj.png[/IMG][/center]
+
+[center]
+[TABLE]
+[TR][TD][IMG WIDTH=10 HEIGHT=10]https://zahalski.dev/upload/awz.load.ai/4zhdkguvu3.png[/IMG][IMG WIDTH=44 HEIGHT=44]https://zahalski.dev/upload/awz.load.ai/hxhhzw22jb.png[/IMG][/TD][TD][IMG WIDTH=10 HEIGHT=10]https://zahalski.dev/upload/awz.load.ai/4zhdkguvu3.png[/IMG]Опции завершения: сброс кеша инфоблока, устаревшие элементы - деактивировать или удалить, охват очистки - текущий профиль.[/TD][/TR]
+[TR][TD][IMG WIDTH=10 HEIGHT=10]https://zahalski.dev/upload/awz.load.ai/4zhdkguvu3.png[/IMG][IMG WIDTH=44 HEIGHT=44]https://zahalski.dev/upload/awz.load.ai/6nnci063dt.png[/IMG][/TD][TD][IMG WIDTH=10 HEIGHT=10]https://zahalski.dev/upload/awz.load.ai/4zhdkguvu3.png[/IMG]Порог по дате: очистка затрагивает только элементы, не обновлявшиеся с момента прогона.[/TD][/TR]
+[/TABLE]
+[/center]
+
+[center][size=18pt][b]Статистика запуска[/b][/size]
+[IMG WIDTH=225 HEIGHT=9]https://zahalski.dev/upload/awz.load.ai/lv1iyow5dj.png[/IMG][/center]
+
+[center]
+[TABLE]
+[TR][TD][IMG WIDTH=10 HEIGHT=10]https://zahalski.dev/upload/awz.load.ai/4zhdkguvu3.png[/IMG][IMG WIDTH=44 HEIGHT=44]https://zahalski.dev/upload/awz.load.ai/8embxprsdb.png[/IMG][/TD][TD][IMG WIDTH=10 HEIGHT=10]https://zahalski.dev/upload/awz.load.ai/4zhdkguvu3.png[/IMG]Счётчики прогона: обработано, добавлено, изменено, удалено, прогресс в процентах.[/TD][/TR]
+[TR][TD][IMG WIDTH=10 HEIGHT=10]https://zahalski.dev/upload/awz.load.ai/4zhdkguvu3.png[/IMG][IMG WIDTH=44 HEIGHT=44]https://zahalski.dev/upload/awz.load.ai/mzus9e9k2i.png[/IMG][/TD][TD][IMG WIDTH=10 HEIGHT=10]https://zahalski.dev/upload/awz.load.ai/4zhdkguvu3.png[/IMG]Ресурсы: время и память процесса, лимит шага, нагрузка сервера.[/TD][/TR]
+[TR][TD][IMG WIDTH=10 HEIGHT=10]https://zahalski.dev/upload/awz.load.ai/4zhdkguvu3.png[/IMG][IMG WIDTH=44 HEIGHT=44]https://zahalski.dev/upload/awz.load.ai/rn86p1wtnf.png[/IMG][/TD][TD][IMG WIDTH=10 HEIGHT=10]https://zahalski.dev/upload/awz.load.ai/4zhdkguvu3.png[/IMG]Оптимизация: хеши строк пропускают неизменённые элементы - внешние изменения сбрасывают хеши автоматически.[/TD][/TR]
+[/TABLE]
+[/center]
+
+[center][size=18pt][b]API для ИИ-агента[/b][/size]
+[IMG WIDTH=225 HEIGHT=9]https://zahalski.dev/upload/awz.load.ai/lv1iyow5dj.png[/IMG][/center]
+
+Модуль открывает ИИ-агенту полный доступ к профилям через веб-хук awz.bxorm: хук и сервисный ключ создаются автоматически в настройках модуля. Агент собирает профиль по шагам мастера, переносит профили из сторонних модулей, запускает импорт и экспорт и получает прогресс - без входа в админку. Поддерживается протокол JSON-RPC (MCP).
+
+[b]Сборка профиля импорта - awzaiimport.*[/b]
+
+[LIST]
+[*][b]save[/b] - создание и обновление профиля (шаг 1: имя, тип, активность, раздел)
+[*][b]copy[/b] - копирование существующего профиля
+[*][b]savefile[/b] - файл-источник и приёмник (шаг 2: путь, внешняя ссылка, прокси, разделитель и кодировка CSV)
+[*][b]settings[/b] - чтение листов, колонок и сэмплов значений файла (шаг 3)
+[*][b]savesettings[/b] - сохранение сопоставления колонок с полями назначения
+[*][b]fields[/b] - группы полей приёмника для сопоставления
+[*][b]createproperty[/b] - создание свойства инфоблока
+[*][b]propertycheck[/b] - проверка существования свойства
+[*][b]filecachestatus[/b] - статус кеша внешнего источника: готовность, возраст, срок жизни
+[*][b]externals[/b] - список профилей сторонних модулей (kda.importexcel, esol.importexportexcel, esol.importxml)
+[*][b]externalinfo[/b] - детали профиля стороннего модуля для переноса в awz.allxls
+[/LIST]
+
+[b]Запуск импорта - awzairun.*[/b]
+
+[LIST]
+[*][b]saveparams[/b] - параметры прогона: лимит времени хита, тип и кеш хешей, режимы индексации
+[*][b]import[/b] - один хит импорта; агент повторяет вызов до done: true
+[*][b]finish[/b] - принудительное завершение после обрыва цикла
+[/LIST]
+
+[b]Экспорт - awzaiexport.*[/b]
+
+[LIST]
+[*][b]settings[/b] - чтение настроек выгрузки (шаг 3)
+[*][b]savesettings[/b] - сохранение листов, колонок и XML-опций
+[*][b]colsettings[/b] - настройка отдельной колонки
+[*][b]saveparams[/b] - параметры запуска (шаг 4)
+[*][b]export[/b] - один хит экспорта, цикл до done: true
+[*][b]finish[/b] - завершение; возвращает ссылку на файл выгрузки
+[/LIST]
+
+[b]Служебные - awzaitech.*[/b]
+
+[LIST]
+[*][b]upload[/b] - загрузка файла в /upload/awz.allxls/: multipart, ссылка или base64; .gz распаковывается
+[*][b]iblocks[/b] - список инфоблоков сайта для выбора приёмника
+[/LIST]
+
+[CODE]POST /bitrix/services/main/ajax.php?action=awz:bxorm.api.hook.call&app=<ID>&key=<KEY>&method=awzairun.import
+{"id": 12, "hitTimeLimit": 20}  - повторять до done: true[/CODE]
+
+[center][size=18pt][b]Для разработчиков[/b][/size]
+[IMG WIDTH=225 HEIGHT=9]https://zahalski.dev/upload/awz.load.ai/lv1iyow5dj.png[/IMG][/center]
+
+События модуля и REST-контроллеры: приёмники, источники, журнал и макросы расширяются без правки кода модуля.
+
+[b]События расширения[/b]
+
+[LIST]
+[*][b]onAwzAllxlsGetMacros[/b] - добавить свои макросы #ENTITY_*# в правила колонок
+[*][b]onAwzAllxlsExpandMacros[/b] - свой расчёт макросов по данным найденного элемента
+[*][b]onAwzAllxlsResolveService[/b] - подмена сервиса-приёмника импорта, свой DEST_TYPE
+[*][b]onAwzAllxlsResolveExportService[/b] - подмена сервиса-источника экспорта
+[*][b]onAwzAllxlsResolveHistoryService[/b] - подмена сервиса журнала изменений
+[*][b]onAwzAllxlsExportFinish[/b] - действия после завершения экспорта
+[/LIST]
+
+[CODE]\Bitrix\Main\EventManager::getInstance()->registerEventHandlerCompatible(
+    'awz.allxls', 'onAwzAllxlsGetMacros', 'my.module',
+    '\My\Module\Handlers', 'onGetMacros'
+);
+// в обработчике: добавить свои макросы в список правил
+// $event->addResult(new \Bitrix\Main\EventResult(
+//     \Bitrix\Main\EventResult::SUCCESS,
+//     ['macros' => ['#ENTITY_MY_CODE#' => 'Значение из моего модуля']]
+// ));[/CODE]
+
+[CODE]// свой приёмник импорта: реализация интерфейса \Awz\Allxls\Services\Base
+// обработчик onAwzAllxlsResolveService отдаёт свой сервис:
+// $event->addResult(new \Bitrix\Main\EventResult(
+//     \Bitrix\Main\EventResult::SUCCESS, ['service' => $myService]
+// ));[/CODE]
+
+[b]REST-контроллеры[/b]
+
+[LIST]
+[*][b]awz:allxls.api.profiles.*[/b] - мастер профиля импорта: save, savefile, settings, savesettings, fields, createproperty, copy, cronsave, cronstatus
+[*][b]awz:allxls.api.pimport.*[/b] - запуск импорта: saveparams, import, finish
+[*][b]awz:allxls.api.pexport.*[/b] - экспорт: settings, savesettings, colsettings, saveparams, export, finish
+[*][b]awz:allxls.api.map.*[/b] - правила сопоставления колонок
+[*][b]awz:allxls.api.genhook.*[/b] - создание и удаление хука с ключом доступа
+[*][b]awz:allxls.api.tech.*[/b] - служебные: upload (загрузка файла), iblocks (список инфоблоков)
+[/LIST]
+
+[CODE]BX.ajax.runAction('awz:allxls.api.profiles.save', {
+    data: {fields: {NAME: 'Импорт товаров', TYPE: 'import', ACTIVE: 'Y'}}
+});[/CODE]
