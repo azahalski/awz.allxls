@@ -19,6 +19,56 @@
   "url": "https://zahalski.dev/upload/awz.load.ai/o1uyez566s.png",
   "w": 1024
  },
+ "ax-slide-10": {
+  "bytes": 261029,
+  "file": "/home/andrew/desc_out/_shots/desc-shot--ax-cron.png",
+  "h": 714,
+  "mime": "image/png",
+  "sha256": "ec7da03d63d52ff4b22e88e6421850a1353ace6675f83c36757c59a6599ccb2e",
+  "source_bytes": 261029,
+  "url": "https://zahalski.dev/upload/awz.load.ai/azt5rvwndv.png",
+  "w": 1024
+ },
+ "ax-slide-11": {
+  "bytes": 188377,
+  "file": "/home/andrew/desc_out/_shots/desc-shot--ax-yml.png",
+  "h": 714,
+  "mime": "image/png",
+  "sha256": "3446f483ad4ee9f0f263f7872a50adaa66fa67cbab2c439f5804efc6cf7dd313",
+  "source_bytes": 188377,
+  "url": "https://zahalski.dev/upload/awz.load.ai/s3j1r53zg1.png",
+  "w": 1024
+ },
+ "ax-slide-12": {
+  "bytes": 320848,
+  "file": "/home/andrew/desc_out/_shots/desc-shot--ax-cats.png",
+  "h": 714,
+  "mime": "image/png",
+  "sha256": "68dd18cbb7f49fbc185083641954a77b8273332989d0a13feacface40583bf44",
+  "source_bytes": 320848,
+  "url": "https://zahalski.dev/upload/awz.load.ai/m781zolguy.png",
+  "w": 1024
+ },
+ "ax-slide-13": {
+  "bytes": 240993,
+  "file": "/home/andrew/desc_out/_shots/desc-shot--ax-field.png",
+  "h": 714,
+  "mime": "image/png",
+  "sha256": "c4db74a2e5648d973f9c618904808fd4ea78e008a633cc32bd90af4b4f42983f",
+  "source_bytes": 240993,
+  "url": "https://zahalski.dev/upload/awz.load.ai/9cew24t4pz.png",
+  "w": 1024
+ },
+ "ax-slide-14": {
+  "bytes": 175288,
+  "file": "/home/andrew/desc_out/_shots/desc-shot--ax-xmltpl.png",
+  "h": 714,
+  "mime": "image/png",
+  "sha256": "1877d322260f87b762944331ec44537cd81c0c61e06b138fac3090b7d20bb63c",
+  "source_bytes": 175288,
+  "url": "https://zahalski.dev/upload/awz.load.ai/8ub2fl8icj.png",
+  "w": 1024
+ },
  "ax-slide-2": {
   "bytes": 119595,
   "file": "/tmp/ax_slides/ax-slide-2.png",
@@ -47,6 +97,56 @@
   "sha256": "35d2bd375b76c0007eb4fcf2ca8d0537ea9b6e866088a7abebb85f82fce06c21",
   "source_bytes": 122253,
   "url": "https://zahalski.dev/upload/awz.load.ai/vrboepzc5l.png",
+  "w": 1024
+ },
+ "ax-slide-5": {
+  "bytes": 182192,
+  "file": "/home/andrew/desc_out/_shots/desc-shot--ax-colcfg.png",
+  "h": 714,
+  "mime": "image/png",
+  "sha256": "61cd0955b5a91a2afc96123a33ca5827c71cfbfee3f94361aef37b0b47bdd0b2",
+  "source_bytes": 182192,
+  "url": "https://zahalski.dev/upload/awz.load.ai/1g0pul8alf.png",
+  "w": 1024
+ },
+ "ax-slide-6": {
+  "bytes": 157704,
+  "file": "/home/andrew/desc_out/_shots/desc-shot--ax-orm.png",
+  "h": 714,
+  "mime": "image/png",
+  "sha256": "a3c8239dd0c6fb4d525a0a67d8cb43cbf44a78d0f8d9902c08e9ae4a12ae41fd",
+  "source_bytes": 157704,
+  "url": "https://zahalski.dev/upload/awz.load.ai/q6z1cz1h85.png",
+  "w": 1024
+ },
+ "ax-slide-7": {
+  "bytes": 150545,
+  "file": "/home/andrew/desc_out/_shots/desc-shot--ax-export-run.png",
+  "h": 714,
+  "mime": "image/png",
+  "sha256": "f92b79831195c28c104e6aed2e49c684ca32fd2c63f93d85cfa1088d239b0d77",
+  "source_bytes": 150545,
+  "url": "https://zahalski.dev/upload/awz.load.ai/vq11b2ixf9.png",
+  "w": 1024
+ },
+ "ax-slide-8": {
+  "bytes": 240638,
+  "file": "/home/andrew/desc_out/_shots/desc-shot--ax-import-run.png",
+  "h": 714,
+  "mime": "image/png",
+  "sha256": "d0c243f4469fb1d632d960d60c8de85afb840fbb5e1cdd1ae39235d48897907b",
+  "source_bytes": 240638,
+  "url": "https://zahalski.dev/upload/awz.load.ai/xtfadfm7gt.png",
+  "w": 1024
+ },
+ "ax-slide-9": {
+  "bytes": 168149,
+  "file": "/home/andrew/desc_out/_shots/desc-shot--ax-rollback.png",
+  "h": 714,
+  "mime": "image/png",
+  "sha256": "138c3574a5a00e6d8be947b5f493589a402e3e9a90cd5ea70bb38f04b1723e9c",
+  "source_bytes": 168149,
+  "url": "https://zahalski.dev/upload/awz.load.ai/4f871t0njs.png",
   "w": 1024
  },
  "grid-fmt-xml": {
@@ -242,51 +342,151 @@
   "bytes": 2449,
   "file": "/home/andrew/icons_out/awz.allxls/icon.png",
   "h": 135,
+  "partner_url": "https://partners.1c-bitrix.ru/upload/update/139/37zgc1uq0rhnexn8n2fweq0hp1gxvjut/icon.png",
   "sha256": "63f53b28bfa92af25becdcae508ca0cedaa2d74d04596ec1cba8a38271dfb054",
   "source_bytes": null,
   "url": "https://zahalski.dev/upload/awz.load.ai/59w268e7la.png",
-  "w": 135,
-  "partner_url": "https://partners.1c-bitrix.ru/upload/update/139/37zgc1uq0rhnexn8n2fweq0hp1gxvjut/icon.png"
+  "w": 135
  },
  "shot-1": {
   "bytes": 153231,
   "file": "allxls-slide-1.png",
   "h": 714,
+  "partner_url": "https://partners.1c-bitrix.ru/upload/update/4ba/56pd9i971at729b5j9kq66pdpopbt7vp/allxls_slide_1.png",
   "sha256": "cfca2345fa13297604088bf26f151a3276c0b83812a494f6cc41bb183fe7a82d",
   "source_bytes": 153231,
   "url": "https://zahalski.dev/upload/awz.load.ai/o1uyez566s.png",
-  "w": 1024,
-  "partner_url": "https://partners.1c-bitrix.ru/upload/update/4ba/56pd9i971at729b5j9kq66pdpopbt7vp/allxls_slide_1.png"
+  "w": 1024
+ },
+ "shot-10": {
+  "bytes": 261029,
+  "file": "desc-shot--ax-cron.png",
+  "h": 714,
+  "partner_url": "https://partners.1c-bitrix.ru/upload/update/95a/abhfdj3paduefeydjeirl97blf19d1x9/desc_shot_ax_cron.png",
+  "sha256": "ec7da03d63d52ff4b22e88e6421850a1353ace6675f83c36757c59a6599ccb2e",
+  "source_bytes": 261029,
+  "url": "https://zahalski.dev/upload/awz.load.ai/azt5rvwndv.png",
+  "w": 1024
+ },
+ "shot-11": {
+  "bytes": 188377,
+  "file": "desc-shot--ax-yml.png",
+  "h": 714,
+  "partner_url": "https://partners.1c-bitrix.ru/upload/update/886/vf2h4xywez2923x1we9jnlj6t0n7qdyv/desc_shot_ax_yml.png",
+  "sha256": "3446f483ad4ee9f0f263f7872a50adaa66fa67cbab2c439f5804efc6cf7dd313",
+  "source_bytes": 188377,
+  "url": "https://zahalski.dev/upload/awz.load.ai/s3j1r53zg1.png",
+  "w": 1024
+ },
+ "shot-12": {
+  "bytes": 320848,
+  "file": "desc-shot--ax-cats.png",
+  "h": 714,
+  "partner_url": "https://partners.1c-bitrix.ru/upload/update/9bd/1s0b7fepr869u03wqyy79tzdi2ldjyqm/desc_shot_ax_cats.png",
+  "sha256": "68dd18cbb7f49fbc185083641954a77b8273332989d0a13feacface40583bf44",
+  "source_bytes": 320848,
+  "url": "https://zahalski.dev/upload/awz.load.ai/m781zolguy.png",
+  "w": 1024
+ },
+ "shot-13": {
+  "bytes": 240993,
+  "file": "desc-shot--ax-field.png",
+  "h": 714,
+  "partner_url": "https://partners.1c-bitrix.ru/upload/update/43f/t9721snpdr7hnkb1cgwa9bpaizgbh7zx/desc_shot_ax_field.png",
+  "sha256": "c4db74a2e5648d973f9c618904808fd4ea78e008a633cc32bd90af4b4f42983f",
+  "source_bytes": 240993,
+  "url": "https://zahalski.dev/upload/awz.load.ai/9cew24t4pz.png",
+  "w": 1024
+ },
+ "shot-14": {
+  "bytes": 175288,
+  "file": "desc-shot--ax-xmltpl.png",
+  "h": 714,
+  "partner_url": "https://partners.1c-bitrix.ru/upload/update/85d/b8li1109peh8rsrfcjsel5ojcdpy0ls4/desc_shot_ax_xmltpl.png",
+  "sha256": "1877d322260f87b762944331ec44537cd81c0c61e06b138fac3090b7d20bb63c",
+  "source_bytes": 175288,
+  "url": "https://zahalski.dev/upload/awz.load.ai/8ub2fl8icj.png",
+  "w": 1024
  },
  "shot-2": {
   "bytes": 119595,
   "file": "allxls-slide-2.png",
   "h": 714,
+  "partner_url": "https://partners.1c-bitrix.ru/upload/update/cab/uxyio3wnu1lolfeh1zqbouufpjue6kib/allxls_slide_2.png",
   "sha256": "9c3a1bd7b79338d75a69325e379213eeb92ffeb63a9990f8729f98c962535f52",
   "source_bytes": 119595,
   "url": "https://zahalski.dev/upload/awz.load.ai/a55h6wg2w0.png",
-  "w": 1024,
-  "partner_url": "https://partners.1c-bitrix.ru/upload/update/cab/uxyio3wnu1lolfeh1zqbouufpjue6kib/allxls_slide_2.png"
+  "w": 1024
  },
  "shot-3": {
   "bytes": 118860,
   "file": "allxls-slide-3.png",
   "h": 714,
+  "partner_url": "https://partners.1c-bitrix.ru/upload/update/bd0/ivx7zxm9ppbcsspigz39wsj4oywgfr0x/allxls_slide_3.png",
   "sha256": "d3835284526e97d9b696a92bc863cf5b9f733f350a6b083c97bf25d0203e77f8",
   "source_bytes": 118860,
   "url": "https://zahalski.dev/upload/awz.load.ai/bbr6mu44ka.png",
-  "w": 1024,
-  "partner_url": "https://partners.1c-bitrix.ru/upload/update/bd0/ivx7zxm9ppbcsspigz39wsj4oywgfr0x/allxls_slide_3.png"
+  "w": 1024
  },
  "shot-4": {
   "bytes": 122253,
   "file": "allxls-slide-4.png",
   "h": 714,
+  "partner_url": "https://partners.1c-bitrix.ru/upload/update/486/kapwg7onj9kow2w4yto5lninre5i03ai/allxls_slide_4.png",
   "sha256": "35d2bd375b76c0007eb4fcf2ca8d0537ea9b6e866088a7abebb85f82fce06c21",
   "source_bytes": 122253,
   "url": "https://zahalski.dev/upload/awz.load.ai/vrboepzc5l.png",
-  "w": 1024,
-  "partner_url": "https://partners.1c-bitrix.ru/upload/update/486/kapwg7onj9kow2w4yto5lninre5i03ai/allxls_slide_4.png"
+  "w": 1024
+ },
+ "shot-5": {
+  "bytes": 182192,
+  "file": "desc-shot--ax-colcfg.png",
+  "h": 714,
+  "partner_url": "https://partners.1c-bitrix.ru/upload/update/4b6/hscjup2edomlrm2ogyrg4kfpratvgc5v/desc_shot_ax_colcfg.png",
+  "sha256": "61cd0955b5a91a2afc96123a33ca5827c71cfbfee3f94361aef37b0b47bdd0b2",
+  "source_bytes": 182192,
+  "url": "https://zahalski.dev/upload/awz.load.ai/1g0pul8alf.png",
+  "w": 1024
+ },
+ "shot-6": {
+  "bytes": 157704,
+  "file": "desc-shot--ax-orm.png",
+  "h": 714,
+  "partner_url": "https://partners.1c-bitrix.ru/upload/update/7ba/76gc1y2ikk71thdmaos93heqs0aagavx/desc_shot_ax_orm.png",
+  "sha256": "a3c8239dd0c6fb4d525a0a67d8cb43cbf44a78d0f8d9902c08e9ae4a12ae41fd",
+  "source_bytes": 157704,
+  "url": "https://zahalski.dev/upload/awz.load.ai/q6z1cz1h85.png",
+  "w": 1024
+ },
+ "shot-7": {
+  "bytes": 150545,
+  "file": "desc-shot--ax-export-run.png",
+  "h": 714,
+  "partner_url": "https://partners.1c-bitrix.ru/upload/update/b06/kxp1ahxv8uh8nmrjrz560w6cmm1fgz6k/desc_shot_ax_export_run.png",
+  "sha256": "f92b79831195c28c104e6aed2e49c684ca32fd2c63f93d85cfa1088d239b0d77",
+  "source_bytes": 150545,
+  "url": "https://zahalski.dev/upload/awz.load.ai/vq11b2ixf9.png",
+  "w": 1024
+ },
+ "shot-8": {
+  "bytes": 240638,
+  "file": "desc-shot--ax-import-run.png",
+  "h": 714,
+  "partner_url": "https://partners.1c-bitrix.ru/upload/update/897/3g0jk53pof6dvbbw2wqgi8mpaut5op1q/desc_shot_ax_import_run.png",
+  "sha256": "d0c243f4469fb1d632d960d60c8de85afb840fbb5e1cdd1ae39235d48897907b",
+  "source_bytes": 240638,
+  "url": "https://zahalski.dev/upload/awz.load.ai/xtfadfm7gt.png",
+  "w": 1024
+ },
+ "shot-9": {
+  "bytes": 168149,
+  "file": "desc-shot--ax-rollback.png",
+  "h": 714,
+  "partner_url": "https://partners.1c-bitrix.ru/upload/update/16f/php2vnq5r21ze9ai6y8fkot345zevqag/desc_shot_ax_rollback.png",
+  "sha256": "138c3574a5a00e6d8be947b5f493589a402e3e9a90cd5ea70bb38f04b1723e9c",
+  "source_bytes": 168149,
+  "url": "https://zahalski.dev/upload/awz.load.ai/4f871t0njs.png",
+  "w": 1024
  },
  "spacer": {
   "bytes": 71,
